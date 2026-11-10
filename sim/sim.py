@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""NerveGuard host-side simulator (Linux). SYNTHETIC geometry only.
+
+Writes a synthetic nerve centreline (nerve.csv, mm) and streams a simulated
+drill-tip path to guardd over UDP at a fixed rate.
+
+  sim.py nerve  <out.csv>
+  sim.py stream <host> <port> <breach|safe> [--hz 1000] [--seconds 5]
+"""
+import math, socket, struct, sys, time
+
+PKT = struct.Struct("<Ifff")          # seq, x, y, z   (must match guardd.c)
+END_SEQ = 0xFFFFFFFF
+
+def nerve_points(n=200):
+    """Synthetic curved canal: a gentle arc, ~40 mm long."""
+    pts = []
+    for i in range(n):
+        t = i / (n - 1)
+        x = 40.0 * t
+        y = 6.0 * math.sin(math.pi * t)
+        z = -8.0 + 2.0 * t
+        pts.append((x, y, z))
+    return pts
+
+def tool_path(mode, steps):
+    """Tip descends toward the canal mid-point from 10 mm above.
+    breach: ends 1.0 mm from the centreline.  safe: stops 4.0 mm away."""
+    mid = nerve_points()[100]
+    stop = 1.0 if mode == "breach" else 4.0
+    start = 10.0
+    for i in range(steps):
+        t = i / (steps - 1)
+        gap = start + (stop - start) * t
+        yield (mid[0], mid[1], mid[2] + gap)
+
+def main():
+    if len(sys.argv) >= 3 and sys.argv[1] == "nerve":
+        with open(sys.argv[2], "w") as f:
+            for p in nerve_points():
+                f.write("%.3f,%.3f,%.3f\n" % p)
+        print("wrote", sys.argv[2])
+        return
+    if len(sys.argv) >= 5 and sys.argv[1] == "stream":
+        host, port, mode = sys.argv[2], int(sys.argv[3]), sys.argv[4]
+        hz = float(sys.argv[sys.argv.index("--hz") + 1]) if "--hz" in sys.argv else 1000.0
+        secs = float(sys.argv[sys.argv.index("--seconds") + 1]) if "--seconds" in sys.argv else 5.0
+        steps = int(hz * secs)
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        t0 = time.perf_counter()
+        for i, (x, y, z) in enumerate(tool_path(mode, steps), start=1):
+            s.sendto(PKT.pack(i, x, y, z), (host, port))
+            while time.perf_counter() < t0 + i / hz:
+                pass
+        for _ in range(3):                       # UDP: send the end marker a few times
+            s.sendto(PKT.pack(END_SEQ, 0, 0, 0), (host, port))
+            time.sleep(0.05)
+        print("sent %d packets (%s) at %.0f Hz" % (steps, mode, hz))
+        return
+    print(__doc__)
+
+if __name__ == "__main__":
+    main()

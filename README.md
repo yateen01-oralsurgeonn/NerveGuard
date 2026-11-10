@@ -1,0 +1,40 @@
+# NerveGuard
+
+A hard-real-time **proximity safety monitor** simulated on **QNX 8.0**: when a (simulated) handpiece tip comes within 2.0 mm of a (synthetic) nerve centreline, the "handpiece" is cut off and the cut-off latches.
+
+> **Simulation only.** Synthetic geometry, no patient data, not a medical device, no clinical claims.
+> Timings are measured **inside a QNX 8.0 guest on QEMU**, so they are **emulator timings, not hardware timings.**
+
+## Architecture
+
+```
+ Linux host                              QNX 8.0 guest (QEMU)
+ sim/sim.py  --UDP 16-byte packets-->   io thread (SCHED_FIFO 200)
+ (synthetic tool path @ 1 kHz)                 | MsgSend / MsgReceive (QNX native IPC)
+                                               v
+                                        safety thread (SCHED_FIFO 250)
+                                          distance to nerve polyline
+                                          < 2.0 mm -> latched cut-off (simulated GPIO)
+                                          ClockCycles() latency log
+```
+
+QNX features used: native message passing (`MsgSend`/`MsgReceive`/`MsgReply`), `SCHED_FIFO` priorities, `ClockCycles()` + `SYSPAGE` for cycle-accurate timing, `libsocket`.
+
+## Run (QNX SDP 8.0 + QEMU quick-start image, WSL2)
+
+1. Boot the QNX QEMU image with SSH forwarded to host port 2222 and UDP 5005.
+2. `./run.sh breach` (tool ends 1.0 mm from the nerve: cut-off expected) or `./run.sh safe` (stops 4.0 mm away: no cut-off).
+
+`run.sh` builds `qnx/guardd.c` with `qcc -Vgcc_ntox86_64 ... -lm -lsocket`, copies it to the guest, runs it as root (for real-time priorities), streams the simulated path, and fetches `build/latency_<scenario>.csv`.
+
+## First results (QEMU, 5000 packets at 1 kHz)
+
+| scenario | cut-off | packets | mean | p99 | max |
+|---|---|---|---|---|---|
+| breach | at packet 4444, 2.00 mm | 5000 | 5.2 us | 18.8 us | 9466 us (one emulator/host scheduling spike) |
+| safe | none | 5000 | 3.5 us | 18.4 us | 166 us |
+
+Latency = packet arrival in the guest to decision made. It excludes network and sender time. The worst-case spikes show why real hardware numbers would matter.
+
+## Not built yet
+Isolation demo (graphics-load crash does not stop the safety thread), a proper real-time worst-case analysis, build/run docs for judges, demo video.
