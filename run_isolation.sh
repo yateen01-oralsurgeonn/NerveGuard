@@ -7,7 +7,7 @@ KEY=$HOME/.ssh/qnx_vm
 OPT="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -i $KEY -o IdentitiesOnly=yes"
 G="qnxuser@127.0.0.1"
 ssh_g() { ssh -p 2222 $OPT $G "$@"; }
-source "$HOME/qnx/qnx800/qnxsdp-env.sh" >/dev/null 2>&1
+source "${QNX_ROOT:-$HOME/qnx/qnx800}/qnxsdp-env.sh" >/dev/null 2>&1
 mkdir -p "$HERE/build"
 python3 "$HERE/sim/sim.py" nerve "$HERE/build/nerve.csv"
 qcc -Vgcc_ntox86_64 -Wall -O2 -o "$HERE/build/guardd" "$HERE/qnx/guardd.c" -lm -lsocket

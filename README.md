@@ -20,7 +20,11 @@ A hard-real-time **proximity safety monitor** simulated on **QNX 8.0**: when a (
 
 QNX features used: native message passing (`MsgSend`/`MsgReceive`/`MsgReply`), `SCHED_FIFO` priorities, `ClockCycles()` + `SYSPAGE` for cycle-accurate timing, `libsocket`.
 
-## Run (QNX SDP 8.0 + QEMU quick-start image, WSL2)
+## Run
+
+**Judges: see [docs/BUILD_AND_RUN.md](docs/BUILD_AND_RUN.md)** for the full, tested build and run instructions (QNX SDP 8.0, QEMU quick-start image, scripts).
+
+Short version, once QNX and the VM are set up (WSL2 or Ubuntu):
 
 1. Boot the QNX QEMU image with SSH forwarded to host port 2222 and UDP 5005.
 2. `./run.sh breach` (tool ends 1.0 mm from the nerve: cut-off expected) or `./run.sh safe` (stops 4.0 mm away: no cut-off).
@@ -48,4 +52,4 @@ Latency = packet arrival in the guest to decision made. It excludes network and 
 The cut-off fires at the same packet with and without the load and the crash. Run-to-run variation on QEMU is large (the baseline mean was 5.2 us in the first run and 13.1 us here), so these numbers show *behaviour*, not a latency guarantee. All timings are **emulator timings**.
 
 ## Not built yet
-A proper worst-case timing analysis (many runs, distribution, hardware if a board is obtained), build/run docs for judges, the demo video (< 3 min).
+A proper worst-case timing analysis (many runs, distribution, hardware if a board is obtained) and the demo video (< 3 min).

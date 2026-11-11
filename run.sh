@@ -8,7 +8,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 KEY=$HOME/.ssh/qnx_vm
 SSHO="-p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -i $KEY -o IdentitiesOnly=yes"
 G="qnxuser@127.0.0.1"
-source "$HOME/qnx/qnx800/qnxsdp-env.sh" >/dev/null 2>&1
+source "${QNX_ROOT:-$HOME/qnx/qnx800}/qnxsdp-env.sh" >/dev/null 2>&1
 mkdir -p "$HERE/build"
 python3 "$HERE/sim/sim.py" nerve "$HERE/build/nerve.csv"
 qcc -Vgcc_ntox86_64 -Wall -O2 -o "$HERE/build/guardd" "$HERE/qnx/guardd.c" -lm -lsocket
