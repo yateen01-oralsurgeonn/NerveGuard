@@ -56,6 +56,8 @@ The quick-start image has a default `qnxuser` account with passwordless `sudo`; 
 ```
 ./run.sh breach        # tool ends 1.0 mm from the nerve: cut-off expected
 ./run.sh safe          # tool stops 4.0 mm away: no cut-off expected
+./run.sh nan           # one corrupted reading at packet 2500: cut-off expected (fail-safe on bad input)
+./run.sh dropout       # sender silent for 200 ms half-way: watchdog cut-off expected
 ./run_isolation.sh     # CPU-saturating "graphics" process crashes mid-run; the cut-off must still fire
 ```
 If your SDP is not in `~/qnx/qnx800`, set `QNX_ROOT=/path/to/qnx800` first.
@@ -66,9 +68,11 @@ Each script builds `qnx/guardd.c` with `qcc`, copies it to the guest, runs it as
 guardd: safety thread started at SCHED_FIFO priority 250
 guardd: io thread started at SCHED_FIFO priority 200
 packets=5000  latency_us: min=~1 mean=~5 p50=~2 p99=~20-90 max=hundreds-to-thousands
-CUTOFF: latched at seq=4444, distance=2.00 mm, decision latency=~2-15 us (< 20000 us target: YES)
+CUTOFF (proximity): latched at seq=4444, distance=2.00 mm, decision latency=~2-15 us (< 20000 us target: YES)
+watchdog (20 ms): 0 expiry(ies)
 safety thread priority while handling packets: 250..250 (channel fixed-priority)
 ```
+Other scenarios: `./run.sh nan` must print `CUTOFF (bad input): latched at seq=2500`; `./run.sh dropout` must print `CUTOFF (watchdog): no input for 20 ms after seq=2499`; `./run.sh safe` must print `CUTOFF: not triggered` and `watchdog (20 ms): 0 expiry(ies)`.
 The last line is the check that the safety thread really runs at 250 while working. With QNX's default channel it would show `200..200`: the receiving thread inherits the sending I/O thread's priority. `tools/ab-priority.sh` builds both variants and shows the difference.
 The cut-off packet (**4444**) is deterministic because the synthetic path is. The microsecond figures vary run to run on QEMU. If you see `WARNING cannot set ... priority`, `guardd` is not running as root in the guest.
 `./run_isolation.sh` prints two cases; in the second the `gfx` process exits with status 139 (SIGSEGV) and the cut-off still latches at packet 4444.

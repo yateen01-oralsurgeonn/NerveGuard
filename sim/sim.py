@@ -5,8 +5,9 @@ Writes a synthetic nerve centreline (nerve.csv, mm) and streams a simulated
 drill-tip path to guardd over UDP at a fixed rate.
 
   sim.py nerve  <out.csv>
-  sim.py stream <host> <port> <breach|safe|nan> [--hz 1000] [--seconds 5]
-  (nan = the safe path with one corrupted, non-finite reading half-way: guardd must trip)
+  sim.py stream <host> <port> <breach|safe|nan|dropout> [--hz 1000] [--seconds 5]
+  (nan     = the safe path with one corrupted, non-finite reading half-way: guardd must trip)
+  (dropout = the safe path, but the sender goes silent for 200 ms half-way: the watchdog must trip)
 """
 import math, socket, struct, sys, time
 
@@ -49,12 +50,18 @@ def main():
         steps = int(hz * secs)
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         t0 = time.perf_counter()
-        path_mode = "safe" if mode == "nan" else mode
+        path_mode = "safe" if mode in ("nan", "dropout") else mode
+        pause = 0.0
         for i, (x, y, z) in enumerate(tool_path(path_mode, steps), start=1):
             if mode == "nan" and i == steps // 2:        # one corrupted reading mid-procedure
                 x = y = z = float("nan")
+            if mode == "dropout" and i == steps // 2:    # tracker goes silent for 200 ms mid-procedure
+                pause = 0.2
+                t_end = time.perf_counter() + pause
+                while time.perf_counter() < t_end:
+                    pass
             s.sendto(PKT.pack(i, x, y, z), (host, port))
-            while time.perf_counter() < t0 + i / hz:
+            while time.perf_counter() < t0 + pause + i / hz:
                 pass
         for _ in range(3):                       # UDP: send the end marker a few times
             s.sendto(PKT.pack(END_SEQ, 0, 0, 0), (host, port))

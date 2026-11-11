@@ -24,6 +24,7 @@
 #include <pthread.h>
 #include <sched.h>
 #include <errno.h>
+#include <time.h>
 #include <sys/neutrino.h>
 #include <sys/syspage.h>
 #include <sys/socket.h>
@@ -35,6 +36,10 @@
 #define MAX_NERVE_PTS  4096
 #define MAX_SAMPLES    400000
 #define END_SEQ        0xFFFFFFFFu
+
+#ifndef WATCHDOG_MS
+#define WATCHDOG_MS 20   /* armed after the first packet: no new packet for this long -> cut off */
+#endif
 
 #ifndef SAFETY_PRIO
 #define SAFETY_PRIO 250
@@ -62,6 +67,10 @@ static int    n_lat = 0;
 
 static int run_prio_min = 1000, run_prio_max = -1;
 static int bad_input = 0;                  /* packets with non-finite coordinates (treated as a breach) */
+static const char *cutoff_reason = "";      /* "proximity", "bad input" or "watchdog" */
+static int    wd_trips = 0;                 /* watchdog expiries (only the first latches; later ones are counted) */
+static double wd_gap_ms = 0;                /* measured silence when the watchdog first fired */
+static uint32_t wd_last_seq = 0;            /* last packet seen before the silence */
 
 #ifndef FIXED_PRIO
 #define FIXED_PRIO 1   /* 1: safety thread keeps its own priority; 0: QNX default (inherits the sender's) */
@@ -113,10 +122,27 @@ static void *safety_thread(void *arg)
 {
     (void)arg;
     req_t m; rep_t r; struct _msg_info info;
+    int armed = 0;                       /* the watchdog starts after the first packet */
+    uint64_t last_rx = 0; uint32_t last_seq = 0;
     for (;;) {
+        if (armed) {                     /* kernel timeout on the next MsgReceive only (one-shot per call) */
+            uint64_t ns = (uint64_t)WATCHDOG_MS * 1000000ULL;
+            TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_RECEIVE, NULL, &ns, NULL);
+        }
         int rcvid = MsgReceive(chid, &m, sizeof m, &info);
+        if (rcvid == -1 && errno == ETIMEDOUT) {
+            /* input went silent: fail safe */
+            wd_trips++;
+            if (!cutoff_latched) {
+                cutoff_handpiece(); cutoff_reason = "watchdog";
+                wd_gap_ms = (double)(ClockCycles() - last_rx) * 1e3 / (double)cps;
+                wd_last_seq = last_seq; cutoff_seq = last_seq;
+            }
+            continue;
+        }
         if (rcvid <= 0) continue;
         if (m.p.seq == END_SEQ) { r.tripped = cutoff_latched; r.dist = 0; MsgReply(rcvid, 0, &r, sizeof r); break; }
+        armed = 1; last_rx = m.t_rx; last_seq = m.p.seq;
         if (m.p.seq <= 20) {                    /* audit: the priority this thread actually runs at while working */
             int pol; struct sched_param sp;
             if (pthread_getschedparam(pthread_self(), &pol, &sp) == 0) {
@@ -128,8 +154,9 @@ static void *safety_thread(void *arg)
         float d = dist_to_nerve(m.p.x, m.p.y, m.p.z);
         /* fail safe: a non-finite coordinate gives a NaN distance, and NaN < 2.0 is false,
          * so corrupted input would otherwise never trip. Treat it as distance 0. */
-        if (!isfinite(m.p.x) || !isfinite(m.p.y) || !isfinite(m.p.z) || !isfinite(d)) { d = 0.0f; bad_input++; }
-        if (d < THRESHOLD_MM && !cutoff_latched) cutoff_handpiece();
+        int bad = !isfinite(m.p.x) || !isfinite(m.p.y) || !isfinite(m.p.z) || !isfinite(d);
+        if (bad) { d = 0.0f; bad_input++; }
+        if (d < THRESHOLD_MM && !cutoff_latched) { cutoff_handpiece(); cutoff_reason = bad ? "bad input" : "proximity"; }
         uint64_t t_done = ClockCycles();
         double us = (double)(t_done - m.t_rx) * 1e6 / (double)cps;
 
@@ -219,11 +246,16 @@ int main(int argc, char **argv)
         printf("packets=%d  latency_us: min=%.1f mean=%.1f p50=%.1f p99=%.1f max=%.1f\n",
                n_lat, s[0], sum / n_lat, s[n_lat/2], s[(int)(n_lat * 0.99)], s[n_lat-1]);
     }
-    if (cutoff_latched)
-        printf("CUTOFF: latched at seq=%u, distance=%.2f mm, decision latency=%.1f us (< 20000 us target: %s)\n",
-               cutoff_seq, cutoff_dist, cutoff_lat_us, cutoff_lat_us < 20000.0 ? "YES" : "NO");
+    if (cutoff_latched && strcmp(cutoff_reason, "watchdog") == 0)
+        printf("CUTOFF (watchdog): no input for %d ms after seq=%u; measured silence when it fired = %.1f ms\n",
+               WATCHDOG_MS, wd_last_seq, wd_gap_ms);
+    else if (cutoff_latched)
+        printf("CUTOFF (%s): latched at seq=%u, distance=%.2f mm, decision latency=%.1f us (< 20000 us target: %s)\n",
+               cutoff_reason, cutoff_seq, cutoff_dist, cutoff_lat_us, cutoff_lat_us < 20000.0 ? "YES" : "NO");
     else
         printf("CUTOFF: not triggered (tool stayed outside %.1f mm)\n", THRESHOLD_MM);
+    printf("watchdog (%d ms): %d expiry(ies)%s\n", WATCHDOG_MS, wd_trips,
+           wd_trips && strcmp(cutoff_reason, "watchdog") ? " (after the cut-off had already latched)" : "");
     if (bad_input) printf("BAD INPUT: %d packet(s) had non-finite coordinates and were treated as a breach\n", bad_input);
     printf("safety thread priority while handling packets: %d..%d (channel %s)\n",
            run_prio_min, run_prio_max, FIXED_PRIO ? "fixed-priority" : "default, inherits sender priority");
