@@ -36,5 +36,16 @@ QNX features used: native message passing (`MsgSend`/`MsgReceive`/`MsgReply`), `
 
 Latency = packet arrival in the guest to decision made. It excludes network and sender time. The worst-case spikes show why real hardware numbers would matter.
 
+## Isolation demo (`./run_isolation.sh`)
+
+`qnx/gfx.c` stands in for the AR renderer: 4 threads pin all 4 guest CPUs at ordinary priority, then it **crashes with a null-pointer write (SIGSEGV)** 2 s into the 5 s procedure. `guardd` is a separate process, so on QNX's microkernel the crash cannot reach it.
+
+| case | gfx process | cut-off | decision latency | packets | mean | p99 | max |
+|---|---|---|---|---|---|---|---|
+| baseline | none | seq 4444, 2.00 mm | 3.5 us | 5000 | 13.1 us | 89.6 us | 2128 us |
+| loaded + crash | all CPUs busy, SIGSEGV at 2 s (exit 139) | seq 4444, 2.00 mm | 14.6 us | 5000 | 11.4 us | 68.7 us | 1646 us |
+
+The cut-off fires at the same packet with and without the load and the crash. Run-to-run variation on QEMU is large (the baseline mean was 5.2 us in the first run and 13.1 us here), so these numbers show *behaviour*, not a latency guarantee. All timings are **emulator timings**.
+
 ## Not built yet
-Isolation demo (graphics-load crash does not stop the safety thread), a proper real-time worst-case analysis, build/run docs for judges, demo video.
+A proper worst-case timing analysis (many runs, distribution, hardware if a board is obtained), build/run docs for judges, the demo video (< 3 min).
