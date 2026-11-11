@@ -5,7 +5,8 @@ Writes a synthetic nerve centreline (nerve.csv, mm) and streams a simulated
 drill-tip path to guardd over UDP at a fixed rate.
 
   sim.py nerve  <out.csv>
-  sim.py stream <host> <port> <breach|safe> [--hz 1000] [--seconds 5]
+  sim.py stream <host> <port> <breach|safe|nan> [--hz 1000] [--seconds 5]
+  (nan = the safe path with one corrupted, non-finite reading half-way: guardd must trip)
 """
 import math, socket, struct, sys, time
 
@@ -48,7 +49,10 @@ def main():
         steps = int(hz * secs)
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         t0 = time.perf_counter()
-        for i, (x, y, z) in enumerate(tool_path(mode, steps), start=1):
+        path_mode = "safe" if mode == "nan" else mode
+        for i, (x, y, z) in enumerate(tool_path(path_mode, steps), start=1):
+            if mode == "nan" and i == steps // 2:        # one corrupted reading mid-procedure
+                x = y = z = float("nan")
             s.sendto(PKT.pack(i, x, y, z), (host, port))
             while time.perf_counter() < t0 + i / hz:
                 pass

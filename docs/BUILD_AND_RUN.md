@@ -4,7 +4,9 @@
 **Toolchain:** `qcc -Vgcc_ntox86_64` (`x86_64-pc-nto-qnx8.0.0` GCC from the SDP). **Host:** Ubuntu 24.04 (we used WSL2 on Windows 11), QEMU 8.2.2, Python 3.
 **Scope:** simulation only: synthetic geometry, no patient data, not a medical device. Timings are **QEMU emulator timings**, not hardware.
 
-Total time on a fresh machine: about 45 minutes, most of it downloads (roughly 6 GB). If you already have SDP 8.0 and the QEMU quick-start image, skip to step 3.
+Downloads total roughly 6 GB (SDP plus the QEMU image). If you already have SDP 8.0 and the QEMU quick-start image, skip to step 3.
+
+**What we tested:** steps 3 to 5 end to end on our machine (Windows 11 + WSL2 Ubuntu 24.04, KVM), and the step 1-2 commands as we ran them on that machine. **Not tested:** QNX's own `unpack_qemu_image.sh` (we unpacked the same archive parts with `cat ... | tar xz`), and a full install on a clean second machine.
 
 ## 0. Host prerequisites
 ```
@@ -48,7 +50,7 @@ ssh -p 2222 -o StrictHostKeyChecking=no qnxuser@127.0.0.1 \
   "mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '$(cat ~/.ssh/qnx_vm.pub)' > ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && sync"
 tools/wait-for-vm.sh               # prints "QNX 8.0.0" when key login works
 ```
-The quick-start image has a default `qnxuser` account (password `qnxuser`, per QNX's quick-start documentation) with passwordless `sudo`. It is a throwaway local VM reachable only from your own machine (forwarded to 127.0.0.1).
+The quick-start image has a default `qnxuser` account with passwordless `sudo`; on our copy (build 20260902) its password was `qnxuser`. If that differs on yours, check the QNX Everywhere documentation for the image. It is a throwaway local VM reachable only from your own machine (forwarded to 127.0.0.1).
 
 ## 5. Run the demos
 ```
@@ -65,7 +67,9 @@ guardd: safety thread started at SCHED_FIFO priority 250
 guardd: io thread started at SCHED_FIFO priority 200
 packets=5000  latency_us: min=~1 mean=~5 p50=~2 p99=~20-90 max=hundreds-to-thousands
 CUTOFF: latched at seq=4444, distance=2.00 mm, decision latency=~2-15 us (< 20000 us target: YES)
+safety thread priority while handling packets: 250..250 (channel fixed-priority)
 ```
+The last line is the check that the safety thread really runs at 250 while working. With QNX's default channel it would show `200..200`: the receiving thread inherits the sending I/O thread's priority. `tools/ab-priority.sh` builds both variants and shows the difference.
 The cut-off packet (**4444**) is deterministic because the synthetic path is. The microsecond figures vary run to run on QEMU. If you see `WARNING cannot set ... priority`, `guardd` is not running as root in the guest.
 `./run_isolation.sh` prints two cases; in the second the `gfx` process exits with status 139 (SIGSEGV) and the cut-off still latches at packet 4444.
 

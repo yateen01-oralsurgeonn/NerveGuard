@@ -60,6 +60,13 @@ static uint32_t *lat_seq;
 static float *lat_dist;
 static int    n_lat = 0;
 
+static int run_prio_min = 1000, run_prio_max = -1;
+static int bad_input = 0;                  /* packets with non-finite coordinates (treated as a breach) */
+
+#ifndef FIXED_PRIO
+#define FIXED_PRIO 1   /* 1: safety thread keeps its own priority; 0: QNX default (inherits the sender's) */
+#endif
+
 static volatile int cutoff_latched = 0;
 static uint32_t cutoff_seq = 0;
 static double   cutoff_lat_us = 0;
@@ -110,8 +117,18 @@ static void *safety_thread(void *arg)
         int rcvid = MsgReceive(chid, &m, sizeof m, &info);
         if (rcvid <= 0) continue;
         if (m.p.seq == END_SEQ) { r.tripped = cutoff_latched; r.dist = 0; MsgReply(rcvid, 0, &r, sizeof r); break; }
+        if (m.p.seq <= 20) {                    /* audit: the priority this thread actually runs at while working */
+            int pol; struct sched_param sp;
+            if (pthread_getschedparam(pthread_self(), &pol, &sp) == 0) {
+                if (sp.sched_priority < run_prio_min) run_prio_min = sp.sched_priority;
+                if (sp.sched_priority > run_prio_max) run_prio_max = sp.sched_priority;
+            }
+        }
 
         float d = dist_to_nerve(m.p.x, m.p.y, m.p.z);
+        /* fail safe: a non-finite coordinate gives a NaN distance, and NaN < 2.0 is false,
+         * so corrupted input would otherwise never trip. Treat it as distance 0. */
+        if (!isfinite(m.p.x) || !isfinite(m.p.y) || !isfinite(m.p.z) || !isfinite(d)) { d = 0.0f; bad_input++; }
         if (d < THRESHOLD_MM && !cutoff_latched) cutoff_handpiece();
         uint64_t t_done = ClockCycles();
         double us = (double)(t_done - m.t_rx) * 1e6 / (double)cps;
@@ -132,7 +149,10 @@ static void *io_thread(void *arg)
     (void)arg;
     int s = socket(AF_INET, SOCK_DGRAM, 0);
     struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(PORT), .sin_addr.s_addr = INADDR_ANY };
-    if (s < 0 || bind(s, (struct sockaddr *)&a, sizeof a) < 0) { perror("udp bind"); io_done = 1; return NULL; }
+    if (s < 0 || bind(s, (struct sockaddr *)&a, sizeof a) < 0) {
+        perror("guardd: udp bind");          /* without input there is nothing to monitor: exit, do not hang */
+        exit(3);
+    }
     int coid = ConnectAttach(0, 0, chid, _NTO_SIDE_CHANNEL, 0);
     fprintf(stderr, "guardd: listening on UDP %d, nerve points %d, threshold %.1f mm\n", PORT, n_nerve, THRESHOLD_MM);
     for (;;) {
@@ -156,8 +176,9 @@ static pthread_t start_rt(void *(*fn)(void *), int prio, const char *name)
     pthread_attr_setinheritsched(&at, PTHREAD_EXPLICIT_SCHED);
     pthread_attr_setschedpolicy(&at, SCHED_FIFO);
     pthread_attr_setschedparam(&at, &sp);
-    if (pthread_create(&t, &at, fn, NULL) != 0) {
-        fprintf(stderr, "guardd: WARNING cannot set %s priority %d (%s) - running at default priority\n", name, prio, strerror(errno));
+    int rc = pthread_create(&t, &at, fn, NULL);          /* returns the error code; does not set errno */
+    if (rc != 0) {
+        fprintf(stderr, "guardd: WARNING cannot set %s priority %d (%s) - running at default priority\n", name, prio, strerror(rc));
         pthread_create(&t, NULL, fn, NULL);
     } else {
         fprintf(stderr, "guardd: %s thread started at SCHED_FIFO priority %d\n", name, prio);
@@ -174,7 +195,10 @@ int main(int argc, char **argv)
     lat_us = malloc(sizeof(double) * MAX_SAMPLES);
     lat_seq = malloc(sizeof(uint32_t) * MAX_SAMPLES);
     lat_dist = malloc(sizeof(float) * MAX_SAMPLES);
-    chid = ChannelCreate(0);
+    /* By default a QNX server thread runs at its CLIENT's priority while handling a message
+     * (priority inheritance). The io thread (200) would then pull the safety thread (250)
+     * down to 200. _NTO_CHF_FIXED_PRIORITY keeps the safety thread at its own priority. */
+    chid = ChannelCreate(FIXED_PRIO ? _NTO_CHF_FIXED_PRIORITY : 0);
 
     pthread_t ts = start_rt(safety_thread, SAFETY_PRIO, "safety");
     pthread_t ti = start_rt(io_thread, IO_PRIO, "io");
@@ -200,6 +224,9 @@ int main(int argc, char **argv)
                cutoff_seq, cutoff_dist, cutoff_lat_us, cutoff_lat_us < 20000.0 ? "YES" : "NO");
     else
         printf("CUTOFF: not triggered (tool stayed outside %.1f mm)\n", THRESHOLD_MM);
+    if (bad_input) printf("BAD INPUT: %d packet(s) had non-finite coordinates and were treated as a breach\n", bad_input);
+    printf("safety thread priority while handling packets: %d..%d (channel %s)\n",
+           run_prio_min, run_prio_max, FIXED_PRIO ? "fixed-priority" : "default, inherits sender priority");
     printf("NOTE: timings measured inside the QNX guest on QEMU = EMULATOR timings, not hardware.\n");
     return 0;
 }
