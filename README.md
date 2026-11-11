@@ -51,5 +51,9 @@ Latency = packet arrival in the guest to decision made. It excludes network and 
 
 The cut-off fires at the same packet with and without the load and the crash. Run-to-run variation on QEMU is large (the baseline mean was 5.2 us in the first run and 13.1 us here), so these numbers show *behaviour*, not a latency guarantee. All timings are **emulator timings**.
 
+## 30-run timing study
+
+[docs/TIMING_STUDY.md](docs/TIMING_STUDY.md): 150,000 packets per condition, with and without a CPU-saturating graphics process. No packet came near the 20 ms budget; the cut-off decision never exceeded 21 us. Rare 5-9 ms tail events exist, so this is behaviour on an emulator, **not** a hard-real-time guarantee.
+
 ## Not built yet
-A proper worst-case timing analysis (many runs, distribution, hardware if a board is obtained) and the demo video (< 3 min).
+Hardware numbers (needs a board) and the demo video (< 3 min).
