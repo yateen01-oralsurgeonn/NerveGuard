@@ -21,7 +21,7 @@ Run everything **as your normal user, not root**: the QNX licence and `qcc` are 
 cd ~/qnx/qnxsoftwarecenter
 read -s -p "myQNX password: " PW; echo
 ./qnxsoftwarecenter_clt -myqnx.user YOU@EXAMPLE.COM -myqnx.password "$PW" -syncLicenseKeys
-./qnxsoftwarecenter_clt -myqnx.user YOU@EXAMPLE.COM -myqnx.password "$PW" -addLicenseKey <KEY-FROM-LICENSE-MANAGER>
+./qnxsoftwarecenter_clt -myqnx.user YOU@EXAMPLE.COM -myqnx.password "$PW" -addLicenseKey <KEY>     # only if the install below says the key is not activated
 ./qnxsoftwarecenter_clt -myqnx.user YOU@EXAMPLE.COM -myqnx.password "$PW" -mirrorBaseline qnx800
 ./qnxsoftwarecenter_clt -myqnx.user YOU@EXAMPLE.COM -myqnx.password "$PW" -installBaseline com.qnx.qnx800 -destination $HOME/qnx/qnx800
 ```
@@ -77,7 +77,7 @@ The cut-off packet (**4444**) is deterministic because the synthetic path is. Th
 ## Troubleshooting
 | Symptom | Fix |
 |---|---|
-| Install fails: `License key is not activated` | `-addLicenseKey <key>` as in step 1 (the key is shown in the myQNX License Manager and by `-listLicenseKeys` after `-syncLicenseKeys`). |
+| Install fails: `License key check failed: KAVC-XXXX-...: License key is not activated` | Copy the key from that error line and run `-addLicenseKey <that key>` as in step 1, then install again. (On our machine `-syncLicenseKeys` printed nothing and `-listLicenseKeys` stayed empty; the key was only visible in this error.) |
 | Install fails: `requires 'package; com.qnx.qnx800.target' ... could not be found` | Your cached package list predates licence activation. Re-run `-mirrorBaseline qnx800` with your credentials, then install again. |
 | `qcc` prints `You don't have a valid license` | You ran it as a different user (for example root) than the one who installed the SDP. |
 | `Authentication failed` from the command-line tool | Wrong or empty password: re-run `read -s -p ... PW`. |
