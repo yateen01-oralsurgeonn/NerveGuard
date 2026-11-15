@@ -4,6 +4,23 @@ Read THIS file first in a new session; do not re-read the whole history. Code re
 (private github.com/yateen01-oralsurgeonn/NerveGuard, public before 15 Dec). Its README.md, docs/BUILD_AND_RUN.md and
 docs/TIMING_STUDY.md hold all facts and numbers. Deadline: 15 Dec 2026 2:00 pm EST (= 00:30 IST 16 Dec). Category: Robotics & Medical.
 
+## 0. Judge-review fixes (added 2026-11-15, do these first, in this order)
+Source: `docs/hackathon/JUDGE-REVIEW.md` (score 6/10; reasons and honest wordings are there). Each is sized for Sonnet in one session.
+Rule for all five: simulation only, not a medical device, no clinical claims; emulator timings labelled.
+
+- [ ] **F1. Doc wording + LICENSE (30 min).** Apply the six rewordings in JUDGE-REVIEW section 3 to README.md and docs/TIMING_STUDY.md. Add two README notes: the input chain runs at 200 (io thread) so only the watchdog covers a starved input path; "latency" is decision time, not response time. State where the 20 ms budget comes from (our own assumption). Add a LICENSE file (MIT or Apache-2.0: his choice).
+  **Done when:** searching README.md and docs/ finds none of "designed for hard-real-time use", "came near", "nothing approached", "cannot delay it", "Behaviour is the same"; LICENSE exists at the repo root.
+- [ ] **F2. Rerun the timing study on the watchdog build (1 h, mostly his machine).** `bash tools/timing-study.sh baseline 30` and `loaded 30`, then `python3 tools/analyze.py build/study/baseline build/study/loaded`. Also count watchdog expiries across all 60 runs. Replace the tables in docs/TIMING_STUDY.md and the README summary. This replaces item 1 below.
+  **Done when:** TIMING_STUDY.md shows 30 + 30 runs, says the build includes the watchdog, and reports the watchdog expiry count; the README line "The timing study predates the watchdog" is removed.
+- [ ] **F3. Fail-safe on `guardd` death and at start (2 h).** A supervisor process latches the cut-off when `guardd` exits for any reason. `guardd` starts latched-off and only enables after a valid input stream is seen. Add a `./run.sh kill` scenario that kills `guardd` mid-run.
+  **Done when:** `./run.sh kill` prints a cut-off with reason "guardd exited"; `guardd` started with no sender reports the cut-off state as latched; breach, safe, nan and dropout still give their expected lines from BUILD_AND_RUN.md; README has a row for the new scenario.
+- [ ] **F4. Mid-priority load A/B (2 h).** Run a CPU load at SCHED_FIFO 225 (between the io thread at 200 and the safety thread at 250) against both channel variants from `tools/ab-priority.sh`. Record for each: did the cut-off latch, at which packet, and why. The outcome is unknown: report it either way.
+  **Done when:** README has a two-row table (default channel, fixed-priority channel) with measured results, and the "Why the fixed-priority channel matters" paragraph matches what was measured. If there is no difference, the paragraph says so.
+- [ ] **F5. Sequence checks (2 h).** Count sequence gaps; cut off on N consecutive lost packets or a repeated sequence number (frozen sender). Add `./run.sh gap` and `./run.sh frozen`.
+  **Done when:** both new scenarios print a cut-off with their own reason; `./run.sh safe` still prints `CUTOFF: not triggered` and reports the gap count; the README "Known limits" line about undetected lost packets is updated.
+
+After F3 to F5, rerun F2's study once so the published numbers match the final build.
+
 ## 1. Last 4 loaded timing runs (optional, ~0 tokens: he runs it)
 Close Chrome/other heavy apps first (the earlier run was stopped at ~2 GB free RAM). VM must be up (`tools/boot-qemu.sh`).
 In a WSL terminal as dr_yatin:
