@@ -77,7 +77,8 @@ static uint32_t wd_last_seq = 0;            /* last packet seen before the silen
 #endif
 
 static volatile int cutoff_latched = 0;
-static uint32_t cutoff_seq = 0;
+static uint32_t cutoff_seq = 0;             /* valid only while cutoff_latched is 1; no value means "unset" */
+static int      cutoff_recorded = 0;        /* 1 once the distance and latency of the latching packet are stored */
 static double   cutoff_lat_us = 0;
 static float    cutoff_dist = 0;
 static int      io_done = 0;
@@ -115,8 +116,17 @@ static float dist_to_nerve(float px, float py, float pz)
     return sqrtf(best);
 }
 
-/* Simulated relay: on real hardware this would write a GPIO pin. */
-static void cutoff_handpiece(void) { cutoff_latched = 1; }
+/* Simulated relay: on real hardware this would write a GPIO pin.
+ * The only place the cut-off is latched. The first reason wins: a later call changes nothing.
+ * Returns 1 if this call latched it, 0 if it was latched already. */
+static int latch(const char *reason, uint32_t seq)
+{
+    if (cutoff_latched) return 0;
+    cutoff_latched = 1;                  /* output off FIRST; record keeping comes after */
+    cutoff_reason = reason;
+    cutoff_seq = seq;
+    return 1;
+}
 
 static void *safety_thread(void *arg)
 {
@@ -133,10 +143,9 @@ static void *safety_thread(void *arg)
         if (rcvid == -1 && errno == ETIMEDOUT) {
             /* input went silent: fail safe */
             wd_trips++;
-            if (!cutoff_latched) {
-                cutoff_handpiece(); cutoff_reason = "watchdog";
+            if (latch("watchdog", last_seq)) {
                 wd_gap_ms = (double)(ClockCycles() - last_rx) * 1e3 / (double)cps;
-                wd_last_seq = last_seq; cutoff_seq = last_seq;
+                wd_last_seq = last_seq;
             }
             continue;
         }
@@ -156,13 +165,13 @@ static void *safety_thread(void *arg)
          * so corrupted input would otherwise never trip. Treat it as distance 0. */
         int bad = !isfinite(m.p.x) || !isfinite(m.p.y) || !isfinite(m.p.z) || !isfinite(d);
         if (bad) { d = 0.0f; bad_input++; }
-        if (d < THRESHOLD_MM && !cutoff_latched) { cutoff_handpiece(); cutoff_reason = bad ? "bad input" : "proximity"; }
+        int latched_here = 0;
+        if (d < THRESHOLD_MM) latched_here = latch(bad ? "bad input" : "proximity", m.p.seq);
         uint64_t t_done = ClockCycles();
         double us = (double)(t_done - m.t_rx) * 1e6 / (double)cps;
 
-        if (cutoff_latched && cutoff_seq == 0 && d < THRESHOLD_MM) {
-            cutoff_seq = m.p.seq; cutoff_lat_us = us; cutoff_dist = d;
-        }
+        /* figures of the packet that latched, and of no other packet */
+        if (latched_here && !cutoff_recorded) { cutoff_lat_us = us; cutoff_dist = d; cutoff_recorded = 1; }
         if (n_lat < MAX_SAMPLES) { lat_us[n_lat] = us; lat_seq[n_lat] = m.p.seq; lat_dist[n_lat] = d; n_lat++; }
 
         r.tripped = cutoff_latched; r.dist = d;
