@@ -1,6 +1,6 @@
 # NerveGuard
 
-A real-time **proximity safety monitor** on **QNX 8.0**: when a (simulated) handpiece tip comes within 2.0 mm of a (synthetic) nerve centreline, the "handpiece" is cut off and the cut-off latches. It is designed for hard-real-time use; here it is demonstrated on an emulator.
+A real-time **proximity safety monitor** on **QNX 8.0**: when a (simulated) handpiece tip comes within 2.0 mm of a (synthetic) nerve centreline, the "handpiece" is cut off and the cut-off latches. It uses QNX real-time scheduling, but it has only been run on an emulator, so nothing here is a hard-real-time result.
 
 > **Simulation only.** Synthetic geometry, no patient data, not a medical device, no clinical claims.
 > Timings are measured **inside a QNX 8.0 guest on QEMU**, so they are **emulator timings, not hardware timings.**
@@ -98,11 +98,13 @@ Every number here is our own assumption for a simulation. None is a clinical fig
 
 Latency = packet arrival in the guest to decision made. It excludes network and sender time.
 
-**Watchdog:** armed once a valid packet has been counted, then every `MsgReceive` carries a 20 ms kernel timeout (`TimerTimeout`). Before the output is enabled, silence only starts the start-up count again. Once enabled, silence (tracker unplugged, sender crashed, network stalled) latches the cut-off. A wake-up that is neither a packet nor a timeout does not push the watchdog back: the silence is measured from the last packet. 20 ms is our own design choice; a false trip from a host stall is possible but safe-sided, and we have not yet measured the false-trip rate over many runs.
+**Watchdog:** a 20 ms kernel timeout (`TimerTimeout`) on `MsgReceive`. It is armed while the start-up count is above 0, and on every `MsgReceive` once the output has been enabled. Before the output is enabled, silence only starts the start-up count again. Once enabled, silence (tracker unplugged, sender crashed, network stalled) latches the cut-off. The code is written so that a wake-up that is neither a packet nor a timeout does not push the watchdog back (the silence is measured from the last packet); no scenario produces such a wake-up, so this path has not been exercised on QNX. 20 ms is our own design choice; a false trip from a host stall is possible but safe-sided, and we have not yet measured the false-trip rate over many runs.
 
 ## Isolation demo (`./run_isolation.sh`)
 
-`qnx/gfx.c` stands in for the AR renderer: 4 threads pin all 4 guest CPUs at ordinary priority, then it **crashes with a null-pointer write (SIGSEGV)** 2 s into the 5 s procedure. `guardd` is a separate process with its own address space, so the crash cannot corrupt it (memory protection, which any protected-memory OS gives). The QNX-specific part is timing: the safety thread is `SCHED_FIFO` 250 on a fixed-priority channel, so the CPU-saturating renderer cannot delay it.
+`qnx/gfx.c` stands in for the AR renderer: 4 threads pin all 4 guest CPUs at ordinary priority, then it **crashes with a null-pointer write (SIGSEGV)** 2 s into the 5 s procedure. `guardd` is a separate process with its own address space, so the crash cannot corrupt it (memory protection, which any protected-memory OS gives). The QNX-specific part is timing: the safety thread is `SCHED_FIFO` 250 on a fixed-priority channel, so the renderer, which runs at ordinary priority, does not get a CPU ahead of it. The table shows what that measured on QEMU; the figures under load are somewhat higher, not identical.
+
+Both rows were measured before the supervisor and the start-up state were added. `run_isolation.sh` now starts `guardd` through `guardsup`; that version has not been run on QNX yet.
 
 | case | gfx process | cut-off | decision latency | mean | p99 | max |
 |---|---|---|---|---|---|---|
@@ -111,7 +113,7 @@ Latency = packet arrival in the guest to decision made. It excludes network and 
 
 ## Timing study
 
-[docs/TIMING_STUDY.md](docs/TIMING_STUDY.md): about 280,000 packets over 56 runs, with and without the CPU-saturating process. No packet came near the 20 ms budget; the cut-off decision never exceeded 12.2 us. Rare 2-10 ms tail events exist, so this is behaviour on an emulator, **not** a hard-real-time guarantee.
+[docs/TIMING_STUDY.md](docs/TIMING_STUDY.md): about 280,000 packets over 56 runs, with and without the CPU-saturating process. No packet took longer than the 20 ms target (the slowest took 9.9 ms); the cut-off decision never exceeded 12.2 us. Rare 2-10 ms tail events exist, so this is behaviour on an emulator, **not** a hard-real-time guarantee.
 
 ## Known limits / not built yet
 

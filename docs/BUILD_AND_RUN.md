@@ -6,7 +6,7 @@
 
 Downloads total roughly 6 GB (SDP plus the QEMU image). If you already have SDP 8.0 and the QEMU quick-start image, skip to step 3.
 
-**What we tested:** steps 3 to 5 end to end on our machine (Windows 11 + WSL2 Ubuntu 24.04, KVM), and the step 1-2 commands as we ran them on that machine. **Not tested:** QNX's own `unpack_qemu_image.sh` (we unpacked the same archive parts with `cat ... | tar xz`), and a full install on a clean second machine.
+**What we tested:** steps 3 and 4 end to end on our machine (Windows 11 + WSL2 Ubuntu 24.04, KVM), step 5 as it was before the supervisor, the start-up state and the sequence checks were added (`breach`, `safe`, `nan`, `dropout`, `run_isolation.sh`), and the step 1-2 commands as we ran them on that machine. **Not tested:** step 5 as it is now (see the note under step 5), QNX's own `unpack_qemu_image.sh` (we unpacked the same archive parts with `cat ... | tar xz`), and a full install on a clean second machine.
 
 ## 0. Host prerequisites
 ```
@@ -70,7 +70,7 @@ tools/verify.sh        # runs all ten run.sh scenarios and prints PASS or FAIL f
 If your SDP is not in `~/qnx/qnx800`, set `QNX_ROOT=/path/to/qnx800` first.
 Each script builds `qnx/guardd.c` and `qnx/guardsup.c` with `qcc`, copies them to the guest, starts `guardsup` as root (needed for the real-time priorities; it starts `guardd`), streams a simulated tool path from `sim/sim.py` at 1 kHz over UDP, and prints the result. Per-packet logs land in `build/latency_*.csv`. What the guest printed is kept in `build/out/<scenario>.err`, `.out` and `.status`.
 
-**Not yet run on QNX (2026-11-17):** the start-up state, the supervisor, the sequence checks and the scenarios `gap`, `frozen`, `idle`, `badnerve`, `noend` and `kill`. They were compiled with `qcc` and their logic was run on Linux with stand-ins for the QNX calls. The expected lines below for those parts are requirements, not results, until `tools/verify.sh` has been run on QNX.
+**Not yet run on QNX (2026-11-17):** the start-up state, the supervisor, the sequence checks, the scenarios `gap`, `frozen`, `idle`, `badnerve`, `noend` and `kill`, `tools/verify.sh`, and `run_isolation.sh` and `tools/ab-priority.sh` with the new `guardd`. The four older scenarios were run on QNX only with the earlier `guardd`. The new code was compiled with `qcc` and their logic was run on Linux with stand-ins for the QNX calls. The expected lines below for those parts are requirements, not results, until `tools/verify.sh` has been run on QNX.
 
 ### What a correct `./run.sh breach` looks like
 ```
@@ -111,8 +111,8 @@ Other scenarios, the line each must print:
 | `noend` | `END: no end marker; run closed after 1000 ms of silence` (and `CUTOFF (watchdog)`, which is correct: silence is silence) |
 | `kill` | `CUTOFF (guardd exited): guardd killed by signal 9; output OFF`; exit status 137; no `packets=` line, because `guardd` never wrote its report |
 
-The complete expected output of every scenario is in `docs/hackathon/expected/`. `tools/verify.sh` compares against it exactly, after replacing the measured values (latency figures, measured silence, pid) with `N`. One lost UDP packet shows as `gaps=1` and a FAIL for that scenario: run it again before reading anything into it.
-The last line is the check that the safety thread really runs at 250 while working. With QNX's default channel it would show `200..200`: the receiving thread inherits the sending I/O thread's priority. `tools/ab-priority.sh` builds both variants and shows the difference.
+The complete expected output of every scenario is in `docs/hackathon/expected/`. `tools/verify.sh` compares against it exactly, after replacing the measured values with `N`: the pid, the latency figures, a watchdog expiry count above 0, and the measured silence when it is 20.0 to 24.9 ms (a watchdog that fired later is a FAIL). One lost UDP packet shows as `gaps=1` and a FAIL for that scenario: run it again before reading anything into it.
+The `safety thread priority while handling packets` line is the check that the safety thread really runs at 250 while working. With QNX's default channel it would show `200..200`: the receiving thread inherits the sending I/O thread's priority. `tools/ab-priority.sh` builds both variants and shows the difference.
 The cut-off packet (**4444**) is deterministic because the synthetic path is. The microsecond figures vary run to run on QEMU. If you see `REFUSED: cannot set ... priority`, `guardd` is not running as root in the guest; it exits with status 4 instead of running at a wrong priority.
 `./run_isolation.sh` prints two cases; in the second the `gfx` process exits with status 139 (SIGSEGV) and the cut-off still latches at packet 4444.
 

@@ -18,7 +18,16 @@ Branch `fable-safety`, 11 commits on top of `main` (`db28215`). `main` is untouc
 | `f4cb764` | 8 | cut-off on 5 lost in a row or a repeated number; `run.sh gap`, `frozen` |
 | `2244114` | - | `tools/verify.sh` and `docs/hackathon/expected/` |
 | `e4ee22f` | 9 | README, BUILD_AND_RUN, NEXT.md |
-| (last) | - | this file; sender-stall line in `sim.py` |
+| `1f486bb` | - | this file; sender-stall line in `sim.py` |
+
+After those 11, a review on 2026-11-17 added four small commits (scripts and documents only; `guardd.c`, `guardsup.c` and `expected/` are unchanged). None of them has been run on QNX either:
+
+| Commit | Change | What to look at when you run it |
+|---|---|---|
+| `3afff76` | `verify.sh`: the measured watchdog silence is hidden only from 20.0 to 24.9 ms; `run.sh` is started with `bash` | `dropout` and `noend` must still PASS |
+| `b7ed7e8` | `run.sh`: the guest's old `latency.csv` is removed with `sudo rm -f` before the start and fetched only if it exists; an old `guardd` is slain before `guardsup` (`run_isolation.sh` too) | every scenario except `badnerve` and `kill` must still end with `latency log: .../build/latency_<scenario>.csv` |
+| `404a8e9` | `run.sh`, `run_isolation.sh` and `tools/*.sh` are marked executable in git | nothing on WSL |
+| (documents) | README, BUILD_AND_RUN and this file | nothing |
 
 ## What has and has not been run
 
@@ -94,6 +103,8 @@ Do not merge `fable-safety` into `main`, and do not tick F3 or F5 in `NEXT.md`, 
 | `CUTOFF (watchdog)` in `breach`, `safe`, `gap` or `frozen`, and the sender line shows a gap above 20 ms | The Python sender stalled on the host. Run again. Count how often it happens; that count is the false-trip figure the README does not have yet. |
 | `CUTOFF (watchdog)` with a sender gap well below 20 ms | The silence was inside the guest or QEMU. Paste it; this one matters. |
 | `startup resets=1` or more, or `enabled at seq=` above 50 | A packet was lost or late during the first 50. Safe direction. Run again. |
+| `measured silence when it fired = 25.0 ms` or more in `dropout` or `noend` (a number where `N` was expected) | The watchdog fired late. `verify.sh` hides this figure only from 20.0 to 24.9 ms. Run again; if it repeats, paste it: this one matters. |
+| `latency log: none (guardd wrote no report in this run)` at the end of a `run.sh` | `guardd` did not finish that run. The old log is no longer fetched in its place. |
 | `(line 1: not three numbers)` in `badnerve` | Point 2 above. One-line fix on my side. |
 | `running` as the exit status | `guardsup` had not ended when the script looked. Paste the raw output. |
 | `kill` shows `SUPERVISOR: guardd exited normally` | The SIGKILL did not reach `guardd`. Paste `build/verify/kill.log`. |
