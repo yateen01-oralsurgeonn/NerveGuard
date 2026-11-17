@@ -11,14 +11,15 @@ source "${QNX_ROOT:-$HOME/qnx/qnx800}/qnxsdp-env.sh" >/dev/null 2>&1
 mkdir -p "$HERE/build"
 python3 "$HERE/sim/sim.py" nerve "$HERE/build/nerve.csv"
 qcc -Vgcc_ntox86_64 -Wall -O2 -o "$HERE/build/guardd" "$HERE/qnx/guardd.c" -lm -lsocket
+qcc -Vgcc_ntox86_64 -Wall -O2 -o "$HERE/build/guardsup" "$HERE/qnx/guardsup.c"
 qcc -Vgcc_ntox86_64 -Wall -O2 -o "$HERE/build/gfx" "$HERE/qnx/gfx.c" -lm
-scp -P 2222 $OPT "$HERE/build/guardd" "$HERE/build/gfx" "$HERE/build/nerve.csv" $G:/data/home/qnxuser/
+scp -P 2222 $OPT "$HERE/build/guardd" "$HERE/build/guardsup" "$HERE/build/gfx" "$HERE/build/nerve.csv" $G:/data/home/qnxuser/
 
 run_case() {   # $1 label, $2 gfx crash_after (empty = no gfx)
     local label=$1 crash=$2
     echo; echo "=================== $label"
-    ssh_g "sudo slay -f guardd 2>/dev/null; sudo slay -f gfx 2>/dev/null; cd ~; chmod +x guardd gfx; rm -f gfx.log"
-    ssh_g "cd ~ && (sudo ./guardd nerve.csv latency.csv > run.out 2> run.err &)"
+    ssh_g "sudo slay -f guardsup 2>/dev/null; sudo slay -f guardd 2>/dev/null; sudo slay -f gfx 2>/dev/null; cd ~; chmod +x guardd guardsup gfx; rm -f gfx.log"
+    ssh_g "cd ~ && (sudo ./guardsup ./guardd nerve.csv latency.csv > run.out 2> run.err &)"
     sleep 2
     if [ -n "$crash" ]; then
         ssh_g "cd ~ && ((./gfx $crash 4 > gfx.log 2>&1; echo \"gfx exit status=\$? (139/11 = SIGSEGV)\" >> gfx.log) &)"
