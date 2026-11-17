@@ -94,6 +94,8 @@ for s in $failed; do
         echo
         echo "=================== $s: diff (- expected, + actual)"
         [ -f "$LOG/$s.diff" ] && cat "$LOG/$s.diff"
+        echo "------------------- $s: sender (a gap above 20 ms = the sender stalled, not the guard)"
+        [ -f "$LOG/$s.log" ] && grep -h '^sent ' "$LOG/$s.log"
         echo "------------------- $s: raw stderr"
         [ -f "$OUT/$s.err" ] && cat "$OUT/$s.err"
         echo "------------------- $s: raw stdout"

@@ -59,6 +59,8 @@ def main():
         path_mode = "safe" if mode in ("nan", "dropout", "gap", "frozen") else mode
         gap_skip = {1000, 2500, 2501, 2502, 2503, 2504}      # packet numbers the gap mode never sends
         last_pkt = None
+        last_send = None                         # to report the sender's own stalls (see the last line printed)
+        max_gap = 0.0
         pause = 0.0
         sent = 0
         if mode == "idle":                       # no sender at all: stay silent, then end the run
@@ -79,6 +81,10 @@ def main():
             if not (mode == "gap" and i in gap_skip):
                 s.sendto(pkt, (host, port))
                 sent += 1
+                now = time.perf_counter()
+                if last_send is not None and now - last_send > max_gap:
+                    max_gap = now - last_send
+                last_send = now
             while time.perf_counter() < t0 + pause + i / hz:
                 pass
         if "--no-end" not in sys.argv:
@@ -91,7 +97,9 @@ def main():
             for _ in range(3):
                 s.sendto(PKT.pack(END_SEQ, 0, 0, 0), (host, port))
                 time.sleep(0.05)
-        print("sent %d packets (%s) at %.0f Hz" % (sent, mode, hz))
+        # A gap above 20 ms here means THIS sender stalled (host scheduling), so a watchdog cut-off
+        # in that run was caused by the sender. dropout (200 ms) and gap (6 ms) stall on purpose.
+        print("sent %d packets (%s) at %.0f Hz; largest gap between sends %.1f ms" % (sent, mode, hz, max_gap * 1e3))
         return
     print(__doc__)
 
