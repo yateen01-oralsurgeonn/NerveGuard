@@ -10,8 +10,9 @@
 #
 # The comparison is an exact diff after these measured values are replaced by N (they change from
 # run to run and are not part of the pass/fail decision):
-#   the guardd pid; the five latency figures; the decision latency; the measured watchdog silence;
-#   a watchdog expiry count above 0 (a count of 0 is compared exactly).
+#   the guardd pid; the five latency figures; the decision latency; a watchdog expiry count above 0
+#   (a count of 0 is compared exactly); the measured watchdog silence, but ONLY when it is
+#   20.0 to 24.9 ms. A watchdog that fired later than that is left as it is, so it shows as a FAIL.
 # Everything else must match to the character: states, reasons, packet numbers, counters, exit status.
 # One lost UDP packet therefore shows as a FAIL (gaps=1). Run that scenario again before reading
 # anything into it; the report keeps both the diff and the raw output.
@@ -48,7 +49,7 @@ normalise() {
         -e 's/(guardd pid=)[0-9]+/\1N/' \
         -e 's/^(packets=[0-9]+  latency_us: ).*$/\1min=N mean=N p50=N p99=N max=N/' \
         -e 's/(decision latency=)[0-9.]+( us)/\1N\2/' \
-        -e 's/(measured silence when it fired = )[0-9.]+( ms)/\1N\2/' \
+        -e 's/(measured silence when it fired = )2[0-4]\.[0-9]( ms)/\1N\2/' \
         -e 's/^(watchdog \([0-9]+ ms\): )[1-9][0-9]*( expiry)/\1N\2/'
 }
 
@@ -68,7 +69,7 @@ for s in $LIST; do
     fi
     if [ $CHECK_ONLY = 0 ]; then
         rm -f "$OUT/$s.err" "$OUT/$s.out" "$OUT/$s.status"
-        if ! "$HERE/run.sh" "$s" > "$LOG/$s.log" 2>&1; then
+        if ! bash "$HERE/run.sh" "$s" > "$LOG/$s.log" 2>&1; then
             echo "FAIL  $s  (run.sh itself failed; last lines of build/verify/$s.log follow)" | tee -a "$REPORT"
             tail -n 15 "$LOG/$s.log" | sed 's/^/      /' | tee -a "$REPORT"
             failed="$failed $s"; continue
