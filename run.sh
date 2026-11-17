@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build guardd for QNX 8.0 (x86_64), copy to the QEMU guest, run a scenario, fetch the log.
-# Usage: ./run.sh [breach|safe|nan|dropout|badnerve]
+# Usage: ./run.sh [breach|safe|nan|dropout|idle|badnerve]
 # Run as the normal user (the QNX licence is per-user), inside WSL.
 # Needs: QNX SDP at ~/qnx/qnx800, VM up with SSH on :2222 (key ~/.ssh/qnx_vm) and UDP 5005 forwarded.
 # Simulation only: synthetic geometry, no patient data, not a medical device. Emulator (QEMU) timings.
@@ -8,8 +8,8 @@
 set -e
 MODE=${1:-breach}
 case "$MODE" in
-    breach|safe|nan|dropout|badnerve) ;;
-    *) echo "usage: ./run.sh [breach|safe|nan|dropout|badnerve]" >&2; exit 64 ;;
+    breach|safe|nan|dropout|idle|badnerve) ;;
+    *) echo "usage: ./run.sh [breach|safe|nan|dropout|idle|badnerve]" >&2; exit 64 ;;
 esac
 HERE="$(cd "$(dirname "$0")" && pwd)"
 KEY=$HOME/.ssh/qnx_vm
@@ -31,7 +31,9 @@ scp -P 2222 $OPT "$HERE/build/guardd" "$HERE/build/$NERVE" $G:/data/home/qnxuser
 ssh_g "sudo slay -f guardd 2>/dev/null; cd ~ && chmod +x guardd && rm -f run.out run.err run.status && ( (sudo ./guardd $NERVE latency.csv > run.out 2> run.err; echo \$? > run.status) > /dev/null 2>&1 < /dev/null & )"
 sleep 2
 if [ "$MODE" != badnerve ]; then         # badnerve has no stream: guardd must already have refused
-    python3 "$HERE/sim/sim.py" stream 127.0.0.1 5005 "$MODE" --hz 1000 --seconds 5
+    SECS=5
+    [ "$MODE" = idle ] && SECS=3         # idle: no packets for 3 s, then the end marker
+    python3 "$HERE/sim/sim.py" stream 127.0.0.1 5005 "$MODE" --hz 1000 --seconds $SECS
     sleep 2
 fi
 ssh_g "cat ~/run.err" > "$OUT/$MODE.err"

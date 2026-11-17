@@ -7,9 +7,11 @@
  *   io thread     (prio IO_PRIO)     recvfrom() UDP tool position -> MsgSend()
  *   safety thread (prio SAFETY_PRIO) MsgReceive() -> distance to nerve -> decide
  *
- * Decision: if the tool tip comes within THRESHOLD_MM of the nerve centreline,
- * "cut the handpiece" (simulated GPIO: latched flag + log line). The cut-off
- * stays latched until the process exits.
+ * The simulated output starts OFF. It is enabled once, after STARTUP_PACKETS
+ * valid in-sequence packets. Decision while enabled: if the tool tip comes
+ * within THRESHOLD_MM of the nerve centreline, a reading is not finite, or the
+ * input goes silent, "cut the handpiece" (a flag + a log line; there is no
+ * real output pin). The cut-off stays latched until the process exits.
  *
  * Latency measured here = ClockCycles() at packet arrival (right after
  * recvfrom returns) -> ClockCycles() once the decision is made. It does NOT
@@ -39,7 +41,10 @@
 #define END_SEQ        0xFFFFFFFFu
 
 #ifndef WATCHDOG_MS
-#define WATCHDOG_MS 20   /* armed after the first packet: no new packet for this long -> cut off */
+#define WATCHDOG_MS 20   /* while enabled: no new packet for this long -> cut off */
+#endif
+#ifndef STARTUP_PACKETS
+#define STARTUP_PACKETS 50   /* valid in-sequence packets needed before the output is enabled (our own assumption) */
 #endif
 
 #ifndef SAFETY_PRIO
@@ -153,42 +158,89 @@ static float dist_to_nerve(float px, float py, float pz)
     return sqrtf(best);
 }
 
+/* ---- the simulated output -------------------------------------------------------------
+ * There is no real output pin. `enable` is this process's half of the output. Only the
+ * safety thread writes it, and it is set to 1 in exactly one place (STARTUP -> ENABLED). */
+enum { ST_STARTUP, ST_ENABLED, ST_CUTOFF };
+static volatile int enable = 0;             /* 0 = output off */
+static int      state = ST_STARTUP;         /* safety thread only */
+static int      good = 0;                   /* STARTUP: valid in-sequence packets in a row */
+static int      startup_resets = 0;         /* times a run of good packets was broken before enabling */
+static int      was_enabled = 0;            /* the output was on at some point in this run */
+static uint32_t enable_seq = 0;             /* packet that completed the start-up count */
+static pthread_mutex_t start_gate = PTHREAD_MUTEX_INITIALIZER;   /* holds the io thread until STARTUP is printed */
+
+/* One live line per state change, written after the output has changed, so the line exists
+ * even if the process is killed later. Plain write(): no stdio and no stdio lock in the
+ * safety thread. */
+static void say(const char *line, int len, size_t cap)
+{
+    if (len <= 0) return;
+    if ((size_t)len >= cap) len = (int)cap - 1;
+    ssize_t w = write(2, line, (size_t)len);
+    (void)w;
+}
+
 /* Simulated relay: on real hardware this would write a GPIO pin.
  * The only place the cut-off is latched. The first reason wins: a later call changes nothing.
  * Returns 1 if this call latched it, 0 if it was latched already. */
 static int latch(const char *reason, uint32_t seq)
 {
     if (cutoff_latched) return 0;
-    cutoff_latched = 1;                  /* output off FIRST; record keeping comes after */
+    enable = 0;                          /* output off FIRST; record keeping comes after */
+    cutoff_latched = 1;
+    state = ST_CUTOFF;
     cutoff_reason = reason;
     cutoff_seq = seq;
     return 1;
+}
+
+static void say_cutoff(void)
+{
+    char b[160];
+    int n = snprintf(b, sizeof b, "guardd: STATE CUTOFF output=OFF seq=%u reason=%s\n", cutoff_seq, cutoff_reason);
+    say(b, n, sizeof b);
 }
 
 static void *safety_thread(void *arg)
 {
     (void)arg;
     req_t m; rep_t r; struct _msg_info info;
-    int armed = 0;                       /* the watchdog starts after the first packet */
     uint64_t last_rx = 0; uint32_t last_seq = 0;
+    int have_last = 0;                   /* 0 until the first data packet */
     for (;;) {
+        /* Watchdog by state. In STARTUP with no good packet it is not armed: the output is
+         * off already, and an idle guard should not wake 50 times a second. */
+        int armed = (state != ST_STARTUP) || good > 0;
         if (armed) {                     /* kernel timeout on the next MsgReceive only (one-shot per call) */
             uint64_t ns = (uint64_t)WATCHDOG_MS * 1000000ULL;
             TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_RECEIVE, NULL, &ns, NULL);
         }
         int rcvid = MsgReceive(chid, &m, sizeof m, &info);
         if (rcvid == -1 && errno == ETIMEDOUT) {
+            if (state == ST_STARTUP) {   /* silence before enabling: start the count again, no latch */
+                if (good > 0) { good = 0; startup_resets++; }
+                continue;
+            }
             /* input went silent: fail safe */
             wd_trips++;
             if (latch("watchdog", last_seq)) {
                 wd_gap_ms = (double)(ClockCycles() - last_rx) * 1e3 / (double)cps;
                 wd_last_seq = last_seq;
+                say_cutoff();
             }
             continue;
         }
         if (rcvid <= 0) continue;
-        if (m.p.seq == END_SEQ) { r.tripped = cutoff_latched; r.dist = 0; MsgReply(rcvid, 0, &r, sizeof r); break; }
-        armed = 1; last_rx = m.t_rx; last_seq = m.p.seq;
+        if (m.p.seq == END_SEQ) {        /* end of the run: the output goes off and stays off */
+            static const char ended[] = "guardd: STATE ENDED output=OFF\n";
+            enable = 0;
+            r.tripped = cutoff_latched; r.dist = 0; MsgReply(rcvid, 0, &r, sizeof r);
+            say(ended, (int)sizeof ended - 1, sizeof ended);
+            break;
+        }
+        int in_seq = have_last && m.p.seq == last_seq + 1;
+        last_rx = m.t_rx;
         if (n_lat < 20) {                       /* audit: the priority this thread actually runs at while working */
             int pol; struct sched_param sp;
             if (pthread_getschedparam(pthread_self(), &pol, &sp) == 0) {
@@ -202,17 +254,40 @@ static void *safety_thread(void *arg)
          * so corrupted input would otherwise never trip. Treat it as distance 0. */
         int bad = !isfinite(m.p.x) || !isfinite(m.p.y) || !isfinite(m.p.z) || !isfinite(d);
         if (bad) { d = 0.0f; bad_input++; }
-        int latched_here = 0;
-        if (d < THRESHOLD_MM) latched_here = latch(bad ? "bad input" : "proximity", m.p.seq);
+
+        int latched_here = 0, enabled_here = 0;
+        if (state == ST_STARTUP) {
+            /* a failing packet starts the count again; it does not latch (the output is off) */
+            int ok = !bad && d >= THRESHOLD_MM;
+            int prev = good;
+            if (!ok)          good = 0;
+            else if (in_seq)  good++;
+            else              good = 1;          /* first packet ever, or first after a break in the numbers */
+            if (prev > 0 && good <= 1) startup_resets++;
+            if (good >= STARTUP_PACKETS) {
+                enable = 1;                      /* the ONLY place the output is turned on */
+                state = ST_ENABLED; was_enabled = 1; enable_seq = m.p.seq; enabled_here = 1;
+            }
+        } else if (state == ST_ENABLED) {
+            if (bad)                     latched_here = latch("bad input", m.p.seq);
+            else if (d < THRESHOLD_MM)   latched_here = latch("proximity", m.p.seq);
+        }                                /* ST_CUTOFF: nothing can change the output */
         uint64_t t_done = ClockCycles();
         double us = (double)(t_done - m.t_rx) * 1e6 / (double)cps;
 
         /* figures of the packet that latched, and of no other packet */
         if (latched_here && !cutoff_recorded) { cutoff_lat_us = us; cutoff_dist = d; cutoff_recorded = 1; }
         if (n_lat < MAX_SAMPLES) { lat_us[n_lat] = us; lat_seq[n_lat] = m.p.seq; lat_dist[n_lat] = d; n_lat++; }
+        last_seq = m.p.seq; have_last = 1;
 
         r.tripped = cutoff_latched; r.dist = d;
         MsgReply(rcvid, 0, &r, sizeof r);
+        if (enabled_here) {
+            char b[96];
+            int n = snprintf(b, sizeof b, "guardd: STATE ENABLED output=ON seq=%u\n", enable_seq);
+            say(b, n, sizeof b);
+        }
+        if (latched_here) say_cutoff();
     }
     return NULL;
 }
@@ -220,6 +295,8 @@ static void *safety_thread(void *arg)
 static void *io_thread(void *arg)
 {
     (void)arg;
+    pthread_mutex_lock(&start_gate);     /* wait until main has printed STATE STARTUP */
+    pthread_mutex_unlock(&start_gate);
     for (;;) {
         req_t m; rep_t r;
         ssize_t n = recvfrom(sock, &m.p, sizeof m.p, 0, NULL, NULL);
@@ -274,9 +351,12 @@ int main(int argc, char **argv)
     if (bind(sock, (struct sockaddr *)&a, sizeof a) < 0) refuse(3, "udp bind failed (%s)", strerror(errno));
 
     pthread_t ts, ti;
+    pthread_mutex_lock(&start_gate);     /* no packet is handled before the STARTUP line is out */
     start_rt(&ts, safety_thread, SAFETY_PRIO, "safety");
     start_rt(&ti, io_thread, IO_PRIO, "io");
     fprintf(stderr, "guardd: listening on UDP %d, nerve points %d, threshold %.1f mm\n", PORT, n_nerve, THRESHOLD_MM);
+    fprintf(stderr, "guardd: STATE STARTUP output=OFF\n");
+    pthread_mutex_unlock(&start_gate);
     pthread_join(ti, NULL);
     pthread_join(ts, NULL);
 
@@ -294,7 +374,14 @@ int main(int argc, char **argv)
         printf("packets=%d  latency_us: min=%.1f mean=%.1f p50=%.1f p99=%.1f max=%.1f\n",
                n_lat, s[0], sum / n_lat, s[n_lat/2], s[(int)(n_lat * 0.99)], s[n_lat-1]);
     }
-    if (cutoff_latched && strcmp(cutoff_reason, "watchdog") == 0)
+    if (was_enabled)
+        printf("ENABLE: enabled at seq=%u after %d valid in-sequence packets (startup resets=%d)\n",
+               enable_seq, STARTUP_PACKETS, startup_resets);
+    else
+        printf("ENABLE: never enabled (packets=%d, startup resets=%d)\n", n_lat, startup_resets);
+    if (!was_enabled)
+        printf("CUTOFF: not applicable (output was never enabled)\n");
+    else if (cutoff_latched && strcmp(cutoff_reason, "watchdog") == 0)
         printf("CUTOFF (watchdog): no input for %d ms after seq=%u; measured silence when it fired = %.1f ms\n",
                WATCHDOG_MS, wd_last_seq, wd_gap_ms);
     else if (cutoff_latched)
