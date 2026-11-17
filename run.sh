@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build guardd for QNX 8.0 (x86_64), copy to the QEMU guest, run a scenario, fetch the log.
-# Usage: ./run.sh [breach|safe|nan|dropout|idle|badnerve]
+# Usage: ./run.sh [breach|safe|nan|dropout|idle|badnerve|noend]
 # Run as the normal user (the QNX licence is per-user), inside WSL.
 # Needs: QNX SDP at ~/qnx/qnx800, VM up with SSH on :2222 (key ~/.ssh/qnx_vm) and UDP 5005 forwarded.
 # Simulation only: synthetic geometry, no patient data, not a medical device. Emulator (QEMU) timings.
@@ -8,8 +8,8 @@
 set -e
 MODE=${1:-breach}
 case "$MODE" in
-    breach|safe|nan|dropout|idle|badnerve) ;;
-    *) echo "usage: ./run.sh [breach|safe|nan|dropout|idle|badnerve]" >&2; exit 64 ;;
+    breach|safe|nan|dropout|idle|badnerve|noend) ;;
+    *) echo "usage: ./run.sh [breach|safe|nan|dropout|idle|badnerve|noend]" >&2; exit 64 ;;
 esac
 HERE="$(cd "$(dirname "$0")" && pwd)"
 KEY=$HOME/.ssh/qnx_vm
@@ -33,7 +33,12 @@ sleep 2
 if [ "$MODE" != badnerve ]; then         # badnerve has no stream: guardd must already have refused
     SECS=5
     [ "$MODE" = idle ] && SECS=3         # idle: no packets for 3 s, then the end marker
-    python3 "$HERE/sim/sim.py" stream 127.0.0.1 5005 "$MODE" --hz 1000 --seconds $SECS
+    if [ "$MODE" = noend ]; then         # 200 packets of the safe path, then no end marker at all
+        python3 "$HERE/sim/sim.py" stream 127.0.0.1 5005 safe --hz 1000 --seconds 0.2 --no-end
+        sleep 1.5                        # guardd closes the run by itself after 1000 ms of silence
+    else
+        python3 "$HERE/sim/sim.py" stream 127.0.0.1 5005 "$MODE" --hz 1000 --seconds $SECS
+    fi
     sleep 2
 fi
 ssh_g "cat ~/run.err" > "$OUT/$MODE.err"

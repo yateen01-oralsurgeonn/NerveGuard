@@ -31,6 +31,8 @@
 #include <sys/neutrino.h>
 #include <sys/syspage.h>
 #include <sys/socket.h>
+#include <sys/time.h>
+#include <poll.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
@@ -46,6 +48,9 @@
 #ifndef STARTUP_PACKETS
 #define STARTUP_PACKETS 50   /* valid in-sequence packets needed before the output is enabled (our own assumption) */
 #endif
+
+#define END_SILENCE_MS    1000   /* after at least one packet: this long with no datagram closes the run */
+#define IO_RCV_TIMEOUT_MS 100    /* how often the io thread wakes to check for that silence */
 
 #ifndef SAFETY_PRIO
 #define SAFETY_PRIO 250
@@ -88,6 +93,7 @@ static int      cutoff_recorded = 0;        /* 1 once the distance and latency o
 static double   cutoff_lat_us = 0;
 static float    cutoff_dist = 0;
 static int      io_done = 0;
+static int      end_by_silence = 0;         /* 1: the run was closed by silence, not by the end marker */
 static int      sock = -1;                  /* UDP socket, bound in main before the threads start */
 static int      coid = -1;                  /* io thread's connection to the safety thread's channel */
 
@@ -313,11 +319,40 @@ static void *io_thread(void *arg)
     (void)arg;
     pthread_mutex_lock(&start_gate);     /* wait until main has printed STATE STARTUP */
     pthread_mutex_unlock(&start_gate);
+
+    /* A lost end marker must not hang the run: wake up every IO_RCV_TIMEOUT_MS even with no
+     * datagram. If the socket option is refused, poll() gives the same wake-up. */
+    struct timeval tv = { .tv_sec = 0, .tv_usec = IO_RCV_TIMEOUT_MS * 1000 };
+    int use_poll = setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv) != 0;
+    const uint64_t end_cycles = (uint64_t)END_SILENCE_MS * cps / 1000;
+    uint64_t last_dgram = 0;             /* arrival of the last datagram of any kind */
+    int got_data = 0;                    /* at least one data packet was handed to the safety thread */
     for (;;) {
         req_t m; rep_t r;
-        ssize_t n = recvfrom(sock, &m.p, sizeof m.p, 0, NULL, NULL);
+        ssize_t n = -1;
+        int ready = 1;
+        if (use_poll) {
+            struct pollfd pf = { .fd = sock, .events = POLLIN, .revents = 0 };
+            ready = poll(&pf, 1, IO_RCV_TIMEOUT_MS) > 0;
+            if (!ready) errno = EAGAIN;
+        }
+        if (ready) n = recvfrom(sock, &m.p, sizeof m.p, 0, NULL, NULL);
         m.t_rx = ClockCycles();
+        if (n < 0) {                     /* nothing arrived */
+            if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR && errno != ETIMEDOUT)
+                usleep(1000);            /* unexpected socket error: do not spin at priority 200 */
+            if (got_data && m.t_rx - last_dgram >= end_cycles) {
+                /* the sender stopped without an end marker: close the run so the report is written */
+                end_by_silence = 1;
+                m.p.seq = END_SEQ; m.p.x = m.p.y = m.p.z = 0.0f;
+                MsgSend(coid, &m, sizeof m, &r, sizeof r);
+                break;
+            }
+            continue;
+        }
+        last_dgram = m.t_rx;
         if (n != (ssize_t)sizeof m.p) continue;
+        if (m.p.seq != END_SEQ) got_data = 1;
         MsgSend(coid, &m, sizeof m, &r, sizeof r);
         if (m.p.seq == END_SEQ) break;
     }
@@ -408,6 +443,10 @@ int main(int argc, char **argv)
     printf("watchdog (%d ms): %d expiry(ies)%s\n", WATCHDOG_MS, wd_trips,
            wd_trips && strcmp(cutoff_reason, "watchdog") ? " (after the cut-off had already latched)" : "");
     if (bad_input) printf("BAD INPUT: %d packet(s) had non-finite coordinates and were treated as a breach\n", bad_input);
+    if (end_by_silence)
+        printf("END: no end marker; run closed after %d ms of silence\n", END_SILENCE_MS);
+    else
+        printf("END: end marker received\n");
     if (run_prio_max < 0)                                 /* no packet arrived: nothing was measured */
         printf("safety thread priority while handling packets: n/a (channel %s)\n",
                FIXED_PRIO ? "fixed-priority" : "default, inherits sender priority");

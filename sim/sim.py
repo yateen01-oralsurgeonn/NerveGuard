@@ -5,10 +5,11 @@ Writes a synthetic nerve centreline (nerve.csv, mm) and streams a simulated
 drill-tip path to guardd over UDP at a fixed rate.
 
   sim.py nerve  <out.csv>
-  sim.py stream <host> <port> <breach|safe|nan|dropout|idle> [--hz 1000] [--seconds 5]
+  sim.py stream <host> <port> <breach|safe|nan|dropout|idle> [--hz 1000] [--seconds 5] [--no-end]
   (nan     = the safe path with one corrupted, non-finite reading half-way: guardd must trip)
   (dropout = the safe path, but the sender goes silent for 200 ms half-way: the watchdog must trip)
   (idle    = sends no position at all for --seconds, then the end marker: the output must never come on)
+  (--no-end = stop without sending the end marker: guardd must close the run by itself after 1000 ms)
 """
 import math, socket, struct, sys, time
 
@@ -69,9 +70,16 @@ def main():
             sent += 1
             while time.perf_counter() < t0 + pause + i / hz:
                 pass
-        for _ in range(3):                       # UDP: send the end marker a few times
-            s.sendto(PKT.pack(END_SEQ, 0, 0, 0), (host, port))
-            time.sleep(0.05)
+        if "--no-end" not in sys.argv:
+            # UDP: send the end marker several times. The first 5 are 2 ms apart, so even with
+            # some of them lost the next one arrives inside the 20 ms watchdog window; a single
+            # lost marker must not turn a correct run into a watchdog cut-off.
+            for _ in range(5):
+                s.sendto(PKT.pack(END_SEQ, 0, 0, 0), (host, port))
+                time.sleep(0.002)
+            for _ in range(3):
+                s.sendto(PKT.pack(END_SEQ, 0, 0, 0), (host, port))
+                time.sleep(0.05)
         print("sent %d packets (%s) at %.0f Hz" % (sent, mode, hz))
         return
     print(__doc__)
