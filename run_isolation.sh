@@ -18,7 +18,7 @@ scp -P 2222 $OPT "$HERE/build/guardd" "$HERE/build/guardsup" "$HERE/build/gfx" "
 run_case() {   # $1 label, $2 gfx crash_after (empty = no gfx)
     local label=$1 crash=$2
     echo; echo "=================== $label"
-    ssh_g "sudo slay -f guardsup 2>/dev/null; sudo slay -f guardd 2>/dev/null; sudo slay -f gfx 2>/dev/null; cd ~; chmod +x guardd guardsup gfx; rm -f gfx.log"
+    ssh_g "sudo slay -f guardd 2>/dev/null; sudo slay -f guardsup 2>/dev/null; sudo slay -f gfx 2>/dev/null; cd ~; chmod +x guardd guardsup gfx; rm -f gfx.log"
     ssh_g "cd ~ && (sudo ./guardsup ./guardd nerve.csv latency.csv > run.out 2> run.err &)"
     sleep 2
     if [ -n "$crash" ]; then

@@ -30,7 +30,10 @@ qcc -Vgcc_ntox86_64 -Wall -O2 -o "$HERE/build/guardsup" "$HERE/qnx/guardsup.c"
 scp -P 2222 $OPT "$HERE/build/guardd" "$HERE/build/guardsup" "$HERE/build/$NERVE" $G:/data/home/qnxuser/
 # Start the supervisor in the background; it starts guardd. When the supervisor ends, the guest
 # shell writes its exit status to run.status.
-ssh_g "sudo slay -f guardsup 2>/dev/null; sudo slay -f guardd 2>/dev/null; cd ~ && chmod +x guardd guardsup && rm -f run.out run.err run.status && ( (sudo ./guardsup ./guardd $NERVE latency.csv > run.out 2> run.err; echo \$? > run.status) > /dev/null 2>&1 < /dev/null & )"
+# An old guardd is stopped before its supervisor, so it is never left running unsupervised. The old
+# latency.csv (written by root) is removed, so a run that writes no report cannot hand back the
+# log of an earlier run.
+ssh_g "sudo slay -f guardd 2>/dev/null; sudo slay -f guardsup 2>/dev/null; sudo rm -f ~/latency.csv; cd ~ && chmod +x guardd guardsup && rm -f run.out run.err run.status && ( (sudo ./guardsup ./guardd $NERVE latency.csv > run.out 2> run.err; echo \$? > run.status) > /dev/null 2>&1 < /dev/null & )"
 sleep 2
 case "$MODE" in
     badnerve)                            # no stream: guardd must already have refused
@@ -62,5 +65,10 @@ echo "---- stderr (live lines) ----";  cat "$OUT/$MODE.err"
 echo "---- result ----";               cat "$OUT/$MODE.out"
 echo "---- guardsup exit status: $(cat "$OUT/$MODE.status") ----"
 case "$MODE" in badnerve|kill) exit 0 ;; esac    # guardd wrote no report: there is no latency log to fetch
-scp -P 2222 $OPT $G:/data/home/qnxuser/latency.csv "$HERE/build/latency_$MODE.csv"
-echo "latency log: $HERE/build/latency_$MODE.csv"
+rm -f "$HERE/build/latency_$MODE.csv"
+if ssh_g "test -f ~/latency.csv"; then
+    scp -P 2222 $OPT $G:/data/home/qnxuser/latency.csv "$HERE/build/latency_$MODE.csv"
+    echo "latency log: $HERE/build/latency_$MODE.csv"
+else
+    echo "latency log: none (guardd wrote no report in this run)"
+fi
