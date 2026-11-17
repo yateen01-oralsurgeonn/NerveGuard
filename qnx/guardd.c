@@ -208,16 +208,33 @@ static void *safety_thread(void *arg)
     req_t m; rep_t r; struct _msg_info info;
     uint64_t last_rx = 0; uint32_t last_seq = 0;
     int have_last = 0;                   /* 0 until the first data packet */
+    const uint64_t wd_cycles = (uint64_t)WATCHDOG_MS * cps / 1000;
+    uint64_t wd_ref = 0;                 /* start of the current silence window: last packet or last expiry */
+    int resume = 0;                      /* 1 after a wake-up that was neither a packet nor a timeout */
     for (;;) {
         /* Watchdog by state. In STARTUP with no good packet it is not armed: the output is
          * off already, and an idle guard should not wake 50 times a second. */
         int armed = (state != ST_STARTUP) || good > 0;
         if (armed) {                     /* kernel timeout on the next MsgReceive only (one-shot per call) */
             uint64_t ns = (uint64_t)WATCHDOG_MS * 1000000ULL;
+            if (resume) {                /* arm only what is left of the window, not a new 20 ms */
+                uint64_t el = ClockCycles() - wd_ref;
+                ns = el < wd_cycles ? (wd_cycles - el) * 1000000000ULL / cps : 0;
+                if (ns == 0) ns = 1;
+            }
             TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_RECEIVE, NULL, &ns, NULL);
         }
+        resume = 0;
         int rcvid = MsgReceive(chid, &m, sizeof m, &info);
-        if (rcvid == -1 && errno == ETIMEDOUT) {
+        int expired = (rcvid == -1 && errno == ETIMEDOUT);
+        if (!expired && rcvid <= 0) {
+            /* Neither a packet nor a timeout (a signal, a pulse). Such wake-ups must not push
+             * the watchdog back: measure the silence from the last packet, not from here. */
+            if (armed && ClockCycles() - wd_ref >= wd_cycles) expired = 1;
+            else { resume = 1; continue; }
+        }
+        if (expired) {
+            wd_ref = ClockCycles();      /* later expiries are counted one window at a time */
             if (state == ST_STARTUP) {   /* silence before enabling: start the count again, no latch */
                 if (good > 0) { good = 0; startup_resets++; }
                 continue;
@@ -231,7 +248,6 @@ static void *safety_thread(void *arg)
             }
             continue;
         }
-        if (rcvid <= 0) continue;
         if (m.p.seq == END_SEQ) {        /* end of the run: the output goes off and stays off */
             static const char ended[] = "guardd: STATE ENDED output=OFF\n";
             enable = 0;
@@ -240,7 +256,7 @@ static void *safety_thread(void *arg)
             break;
         }
         int in_seq = have_last && m.p.seq == last_seq + 1;
-        last_rx = m.t_rx;
+        last_rx = m.t_rx; wd_ref = m.t_rx;
         if (n_lat < 20) {                       /* audit: the priority this thread actually runs at while working */
             int pol; struct sched_param sp;
             if (pthread_getschedparam(pthread_self(), &pol, &sp) == 0) {
