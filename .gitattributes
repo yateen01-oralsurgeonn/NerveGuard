@@ -1,3 +1,4 @@
 *.sh text eol=lf
 *.c text eol=lf
 *.py text eol=lf
+docs/hackathon/expected/*.txt text eol=lf

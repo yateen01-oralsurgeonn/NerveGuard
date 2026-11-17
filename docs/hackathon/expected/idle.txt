@@ -1,0 +1,15 @@
+[stderr: state lines]
+guardsup: started guardd pid=N
+guardd: STATE STARTUP output=OFF
+guardd: STATE ENDED output=OFF
+[stdout]
+ENABLE: never enabled (packets=0, startup resets=0)
+CUTOFF: not applicable (output was never enabled)
+watchdog (20 ms): 0 expiry(ies)
+sequence: gaps=0 lost=0 max_gap=0 repeated=0 malformed=0
+END: end marker received
+safety thread priority while handling packets: n/a (channel fixed-priority)
+NOTE: timings measured inside the QNX guest on QEMU = EMULATOR timings, not hardware.
+SUPERVISOR: guardd exited normally (status 0); output OFF
+[guardsup exit status]
+0

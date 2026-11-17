@@ -1,0 +1,19 @@
+[stderr: state lines]
+guardsup: started guardd pid=N
+guardd: STATE STARTUP output=OFF
+guardd: STATE ENABLED output=ON seq=50
+guardd: STATE CUTOFF output=OFF seq=2500 reason=bad input
+guardd: STATE ENDED output=OFF
+[stdout]
+packets=5000  latency_us: min=N mean=N p50=N p99=N max=N
+ENABLE: enabled at seq=50 after 50 valid in-sequence packets (startup resets=0)
+CUTOFF (bad input): latched at seq=2500, distance=0.00 mm, decision latency=N us (< 20000 us target: YES)
+watchdog (20 ms): 0 expiry(ies)
+sequence: gaps=0 lost=0 max_gap=0 repeated=0 malformed=0
+BAD INPUT: 1 packet(s) had non-finite coordinates and were treated as a breach
+END: end marker received
+safety thread priority while handling packets: 250..250 (channel fixed-priority)
+NOTE: timings measured inside the QNX guest on QEMU = EMULATOR timings, not hardware.
+SUPERVISOR: guardd exited normally (status 0); output OFF
+[guardsup exit status]
+0

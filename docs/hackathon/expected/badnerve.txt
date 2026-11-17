@@ -1,0 +1,7 @@
+[stderr: state lines]
+guardsup: started guardd pid=N
+[stdout]
+REFUSED: invalid nerve file badnerve.csv (line 1: value is not finite)
+SUPERVISOR: guardd refused to start (status 2); output OFF
+[guardsup exit status]
+2

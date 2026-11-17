@@ -1,0 +1,8 @@
+[stderr: state lines]
+guardsup: started guardd pid=N
+guardd: STATE STARTUP output=OFF
+guardd: STATE ENABLED output=ON seq=50
+[stdout]
+CUTOFF (guardd exited): guardd killed by signal 9; output OFF
+[guardsup exit status]
+137
