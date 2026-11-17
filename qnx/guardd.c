@@ -17,6 +17,7 @@
  */
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdarg.h>
 #include <string.h>
 #include <stdint.h>
 #include <math.h>
@@ -82,20 +83,56 @@ static int      cutoff_recorded = 0;        /* 1 once the distance and latency o
 static double   cutoff_lat_us = 0;
 static float    cutoff_dist = 0;
 static int      io_done = 0;
+static int      sock = -1;                  /* UDP socket, bound in main before the threads start */
+static int      coid = -1;                  /* io thread's connection to the safety thread's channel */
 
-static int load_nerve(const char *path)
+/* A check failed before the threads were started: print one line and exit.
+ * The exit code tells the caller why (2 nerve file, 3 UDP, 4 real-time setup). */
+static void refuse(int code, const char *fmt, ...)
 {
-    FILE *f = fopen(path, "r");
-    if (!f) { perror(path); return -1; }
+    va_list ap;
+    printf("REFUSED: ");
+    va_start(ap, fmt); vprintf(fmt, ap); va_end(ap);
+    printf("\n");
+    fflush(stdout);
+    exit(code);
+}
+
+/* Returns NULL when the nerve file is usable, else the reason it is refused.
+ * Nothing is skipped silently: a line that is not three finite numbers refuses the whole file. */
+static const char *load_nerve(const char *path)
+{
+    static char why[160];
     char line[256];
-    while (fgets(line, sizeof line, f) && n_nerve < MAX_NERVE_PTS) {
-        float a, b, c;
-        if (sscanf(line, "%f,%f,%f", &a, &b, &c) == 3) {
-            nx[n_nerve] = a; ny[n_nerve] = b; nz[n_nerve] = c; n_nerve++;
+    int ln = 0;
+    FILE *f = fopen(path, "r");
+    if (!f) { snprintf(why, sizeof why, "cannot open: %s", strerror(errno)); return why; }
+    why[0] = '\0';
+    while (fgets(line, sizeof line, f)) {
+        float a, b, c; char extra;
+        ln++;
+        if (line[strspn(line, " \t\r\n")] == '\0') continue;            /* empty line */
+        if (sscanf(line, "%f ,%f ,%f %c", &a, &b, &c, &extra) != 3) {
+            snprintf(why, sizeof why, "line %d: not three numbers", ln); break;
         }
+        if (!isfinite(a) || !isfinite(b) || !isfinite(c)) {
+            snprintf(why, sizeof why, "line %d: value is not finite", ln); break;
+        }
+        if (n_nerve >= MAX_NERVE_PTS) {
+            snprintf(why, sizeof why, "more than %d points", MAX_NERVE_PTS); break;
+        }
+        nx[n_nerve] = a; ny[n_nerve] = b; nz[n_nerve] = c; n_nerve++;
     }
     fclose(f);
-    return n_nerve >= 2 ? 0 : -1;
+    if (why[0]) return why;
+    if (n_nerve < 2) { snprintf(why, sizeof why, "fewer than 2 points"); return why; }
+    double len = 0.0;
+    for (int i = 0; i + 1 < n_nerve; i++) {
+        double dx = (double)nx[i+1] - nx[i], dy = (double)ny[i+1] - ny[i], dz = (double)nz[i+1] - nz[i];
+        len += sqrt(dx*dx + dy*dy + dz*dz);
+    }
+    if (!isfinite(len) || !(len > 0.0)) { snprintf(why, sizeof why, "total length is zero or not finite"); return why; }
+    return NULL;
 }
 
 /* shortest distance from point P to the polyline (segments between nerve points) */
@@ -152,7 +189,7 @@ static void *safety_thread(void *arg)
         if (rcvid <= 0) continue;
         if (m.p.seq == END_SEQ) { r.tripped = cutoff_latched; r.dist = 0; MsgReply(rcvid, 0, &r, sizeof r); break; }
         armed = 1; last_rx = m.t_rx; last_seq = m.p.seq;
-        if (m.p.seq <= 20) {                    /* audit: the priority this thread actually runs at while working */
+        if (n_lat < 20) {                       /* audit: the priority this thread actually runs at while working */
             int pol; struct sched_param sp;
             if (pthread_getschedparam(pthread_self(), &pol, &sp) == 0) {
                 if (sp.sched_priority < run_prio_min) run_prio_min = sp.sched_priority;
@@ -183,17 +220,9 @@ static void *safety_thread(void *arg)
 static void *io_thread(void *arg)
 {
     (void)arg;
-    int s = socket(AF_INET, SOCK_DGRAM, 0);
-    struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(PORT), .sin_addr.s_addr = INADDR_ANY };
-    if (s < 0 || bind(s, (struct sockaddr *)&a, sizeof a) < 0) {
-        perror("guardd: udp bind");          /* without input there is nothing to monitor: exit, do not hang */
-        exit(3);
-    }
-    int coid = ConnectAttach(0, 0, chid, _NTO_SIDE_CHANNEL, 0);
-    fprintf(stderr, "guardd: listening on UDP %d, nerve points %d, threshold %.1f mm\n", PORT, n_nerve, THRESHOLD_MM);
     for (;;) {
         req_t m; rep_t r;
-        ssize_t n = recvfrom(s, &m.p, sizeof m.p, 0, NULL, NULL);
+        ssize_t n = recvfrom(sock, &m.p, sizeof m.p, 0, NULL, NULL);
         m.t_rx = ClockCycles();
         if (n != (ssize_t)sizeof m.p) continue;
         MsgSend(coid, &m, sizeof m, &r, sizeof r);
@@ -205,39 +234,49 @@ static void *io_thread(void *arg)
 
 static int cmp_d(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return (x > y) - (x < y); }
 
-static pthread_t start_rt(void *(*fn)(void *), int prio, const char *name)
+/* Start a thread at a real-time priority, or refuse to run. There is no fall-back to a default
+ * priority: a guard at the wrong priority is not the guard that was measured. */
+static void start_rt(pthread_t *t, void *(*fn)(void *), int prio, const char *name)
 {
-    pthread_attr_t at; pthread_t t; struct sched_param sp = { .sched_priority = prio };
-    pthread_attr_init(&at);
-    pthread_attr_setinheritsched(&at, PTHREAD_EXPLICIT_SCHED);
-    pthread_attr_setschedpolicy(&at, SCHED_FIFO);
-    pthread_attr_setschedparam(&at, &sp);
-    int rc = pthread_create(&t, &at, fn, NULL);          /* returns the error code; does not set errno */
-    if (rc != 0) {
-        fprintf(stderr, "guardd: WARNING cannot set %s priority %d (%s) - running at default priority\n", name, prio, strerror(rc));
-        pthread_create(&t, NULL, fn, NULL);
-    } else {
-        fprintf(stderr, "guardd: %s thread started at SCHED_FIFO priority %d\n", name, prio);
-    }
-    return t;
+    pthread_attr_t at; struct sched_param sp = { .sched_priority = prio };
+    int rc = pthread_attr_init(&at);                     /* these return the error code; they do not set errno */
+    if (rc == 0) rc = pthread_attr_setinheritsched(&at, PTHREAD_EXPLICIT_SCHED);
+    if (rc == 0) rc = pthread_attr_setschedpolicy(&at, SCHED_FIFO);
+    if (rc == 0) rc = pthread_attr_setschedparam(&at, &sp);
+    if (rc == 0) rc = pthread_create(t, &at, fn, NULL);
+    if (rc != 0) refuse(4, "cannot set %s thread priority %d (%s)", name, prio, strerror(rc));
+    fprintf(stderr, "guardd: %s thread started at SCHED_FIFO priority %d\n", name, prio);
 }
 
 int main(int argc, char **argv)
 {
     const char *nerve = argc > 1 ? argv[1] : "nerve.csv";
     const char *out   = argc > 2 ? argv[2] : "latency.csv";
-    if (load_nerve(nerve) != 0) { fprintf(stderr, "guardd: cannot load nerve file %s\n", nerve); return 2; }
+    const char *why = load_nerve(nerve);
+    if (why) refuse(2, "invalid nerve file %s (%s)", nerve, why);
     cps = SYSPAGE_ENTRY(qtime)->cycles_per_sec;
     lat_us = malloc(sizeof(double) * MAX_SAMPLES);
     lat_seq = malloc(sizeof(uint32_t) * MAX_SAMPLES);
     lat_dist = malloc(sizeof(float) * MAX_SAMPLES);
+    if (!lat_us || !lat_seq || !lat_dist) refuse(4, "malloc failed (%s)", strerror(ENOMEM));
     /* By default a QNX server thread runs at its CLIENT's priority while handling a message
      * (priority inheritance). The io thread (200) would then pull the safety thread (250)
      * down to 200. _NTO_CHF_FIXED_PRIORITY keeps the safety thread at its own priority. */
     chid = ChannelCreate(FIXED_PRIO ? _NTO_CHF_FIXED_PRIORITY : 0);
+    if (chid == -1) refuse(4, "ChannelCreate failed (%s)", strerror(errno));
+    coid = ConnectAttach(0, 0, chid, _NTO_SIDE_CHANNEL, 0);
+    if (coid == -1) refuse(4, "ConnectAttach failed (%s)", strerror(errno));
 
-    pthread_t ts = start_rt(safety_thread, SAFETY_PRIO, "safety");
-    pthread_t ti = start_rt(io_thread, IO_PRIO, "io");
+    /* without input there is nothing to monitor: refuse, do not hang */
+    struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(PORT), .sin_addr.s_addr = INADDR_ANY };
+    sock = socket(AF_INET, SOCK_DGRAM, 0);
+    if (sock < 0) refuse(3, "udp socket failed (%s)", strerror(errno));
+    if (bind(sock, (struct sockaddr *)&a, sizeof a) < 0) refuse(3, "udp bind failed (%s)", strerror(errno));
+
+    pthread_t ts, ti;
+    start_rt(&ts, safety_thread, SAFETY_PRIO, "safety");
+    start_rt(&ti, io_thread, IO_PRIO, "io");
+    fprintf(stderr, "guardd: listening on UDP %d, nerve points %d, threshold %.1f mm\n", PORT, n_nerve, THRESHOLD_MM);
     pthread_join(ti, NULL);
     pthread_join(ts, NULL);
 
@@ -266,8 +305,12 @@ int main(int argc, char **argv)
     printf("watchdog (%d ms): %d expiry(ies)%s\n", WATCHDOG_MS, wd_trips,
            wd_trips && strcmp(cutoff_reason, "watchdog") ? " (after the cut-off had already latched)" : "");
     if (bad_input) printf("BAD INPUT: %d packet(s) had non-finite coordinates and were treated as a breach\n", bad_input);
-    printf("safety thread priority while handling packets: %d..%d (channel %s)\n",
-           run_prio_min, run_prio_max, FIXED_PRIO ? "fixed-priority" : "default, inherits sender priority");
+    if (run_prio_max < 0)                                 /* no packet arrived: nothing was measured */
+        printf("safety thread priority while handling packets: n/a (channel %s)\n",
+               FIXED_PRIO ? "fixed-priority" : "default, inherits sender priority");
+    else
+        printf("safety thread priority while handling packets: %d..%d (channel %s)\n",
+               run_prio_min, run_prio_max, FIXED_PRIO ? "fixed-priority" : "default, inherits sender priority");
     printf("NOTE: timings measured inside the QNX guest on QEMU = EMULATOR timings, not hardware.\n");
     return 0;
 }
