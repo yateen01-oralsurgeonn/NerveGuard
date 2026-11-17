@@ -58,27 +58,67 @@ The quick-start image has a default `qnxuser` account with passwordless `sudo`; 
 ./run.sh safe          # tool stops 4.0 mm away: no cut-off expected
 ./run.sh nan           # one corrupted reading at packet 2500: cut-off expected (fail-safe on bad input)
 ./run.sh dropout       # sender silent for 200 ms half-way: watchdog cut-off expected
+./run.sh gap           # packet 1000 never sent (tolerated), then 2500 to 2504: sequence-gap cut-off expected
+./run.sh frozen        # sender repeats packet 2499 for ever: repeated-sequence cut-off expected
+./run.sh idle          # no packets at all: the output must never come on
+./run.sh badnerve      # invalid nerve file: guardd must refuse to start
+./run.sh noend         # stream stops with no end marker: guardd must close the run by itself
+./run.sh kill          # guardd gets SIGKILL mid-run: the supervisor must report the output OFF
 ./run_isolation.sh     # CPU-saturating "graphics" process crashes mid-run; the cut-off must still fire
+tools/verify.sh        # runs all ten run.sh scenarios and prints PASS or FAIL for each (about 3 minutes)
 ```
 If your SDP is not in `~/qnx/qnx800`, set `QNX_ROOT=/path/to/qnx800` first.
-Each script builds `qnx/guardd.c` with `qcc`, copies it to the guest, runs it as root (needed for the real-time priorities), streams a simulated tool path from `sim/sim.py` at 1 kHz over UDP, and prints the result. Per-packet logs land in `build/latency_*.csv`.
+Each script builds `qnx/guardd.c` and `qnx/guardsup.c` with `qcc`, copies them to the guest, starts `guardsup` as root (needed for the real-time priorities; it starts `guardd`), streams a simulated tool path from `sim/sim.py` at 1 kHz over UDP, and prints the result. Per-packet logs land in `build/latency_*.csv`. What the guest printed is kept in `build/out/<scenario>.err`, `.out` and `.status`.
+
+**Not yet run on QNX (2026-11-17):** the start-up state, the supervisor, the sequence checks and the scenarios `gap`, `frozen`, `idle`, `badnerve`, `noend` and `kill`. They were compiled with `qcc` and their logic was run on Linux with stand-ins for the QNX calls. The expected lines below for those parts are requirements, not results, until `tools/verify.sh` has been run on QNX.
 
 ### What a correct `./run.sh breach` looks like
 ```
+---- stderr (live lines) ----
+guardsup: started guardd pid=<pid>
 guardd: safety thread started at SCHED_FIFO priority 250
 guardd: io thread started at SCHED_FIFO priority 200
+guardd: listening on UDP 5005, nerve points 200, threshold 2.0 mm
+guardd: STATE STARTUP output=OFF
+guardd: STATE ENABLED output=ON seq=50
+guardd: STATE CUTOFF output=OFF seq=4444 reason=proximity
+guardd: STATE ENDED output=OFF
+---- result ----
 packets=5000  latency_us: min=~1 mean=~5 p50=~2 p99=~20-90 max=hundreds-to-thousands
+ENABLE: enabled at seq=50 after 50 valid in-sequence packets (startup resets=0)
 CUTOFF (proximity): latched at seq=4444, distance=2.00 mm, decision latency=~2-15 us (< 20000 us target: YES)
 watchdog (20 ms): 0 expiry(ies)
+sequence: gaps=0 lost=0 max_gap=0 repeated=0 malformed=0
+END: end marker received
 safety thread priority while handling packets: 250..250 (channel fixed-priority)
+NOTE: timings measured inside the QNX guest on QEMU = EMULATOR timings, not hardware.
+SUPERVISOR: guardd exited normally (status 0); output OFF
+---- guardsup exit status: 0 ----
 ```
-Other scenarios: `./run.sh nan` must print `CUTOFF (bad input): latched at seq=2500`; `./run.sh dropout` must print `CUTOFF (watchdog): no input for 20 ms after seq=2499`; `./run.sh safe` must print `CUTOFF: not triggered` and `watchdog (20 ms): 0 expiry(ies)`.
+The output starts OFF, comes ON after 50 valid in-sequence packets, and the cut-off at packet 4444 turns it OFF for the rest of the run.
+
+Other scenarios, the line each must print:
+
+| Scenario | Must print |
+|---|---|
+| `safe` | `CUTOFF: not triggered` and `watchdog (20 ms): 0 expiry(ies)` |
+| `nan` | `CUTOFF (bad input): latched at seq=2500` |
+| `dropout` | `CUTOFF (watchdog): no input for 20 ms after seq=2499` |
+| `gap` | `CUTOFF (sequence gap): 5 packets lost before seq=2505 (limit 5)` and `sequence: gaps=2 lost=6 max_gap=5` |
+| `frozen` | `CUTOFF (repeated sequence): seq=2499 arrived after seq=2499` |
+| `idle` | `ENABLE: never enabled (packets=0, startup resets=0)` and `CUTOFF: not applicable (output was never enabled)` |
+| `badnerve` | `REFUSED: invalid nerve file` and `SUPERVISOR: guardd refused to start (status 2); output OFF`; exit status 2 |
+| `noend` | `END: no end marker; run closed after 1000 ms of silence` (and `CUTOFF (watchdog)`, which is correct: silence is silence) |
+| `kill` | `CUTOFF (guardd exited): guardd killed by signal 9; output OFF`; exit status 137; no `packets=` line, because `guardd` never wrote its report |
+
+The complete expected output of every scenario is in `docs/hackathon/expected/`. `tools/verify.sh` compares against it exactly, after replacing the measured values (latency figures, measured silence, pid) with `N`. One lost UDP packet shows as `gaps=1` and a FAIL for that scenario: run it again before reading anything into it.
 The last line is the check that the safety thread really runs at 250 while working. With QNX's default channel it would show `200..200`: the receiving thread inherits the sending I/O thread's priority. `tools/ab-priority.sh` builds both variants and shows the difference.
-The cut-off packet (**4444**) is deterministic because the synthetic path is. The microsecond figures vary run to run on QEMU. If you see `WARNING cannot set ... priority`, `guardd` is not running as root in the guest.
+The cut-off packet (**4444**) is deterministic because the synthetic path is. The microsecond figures vary run to run on QEMU. If you see `REFUSED: cannot set ... priority`, `guardd` is not running as root in the guest; it exits with status 4 instead of running at a wrong priority.
 `./run_isolation.sh` prints two cases; in the second the `gfx` process exits with status 139 (SIGSEGV) and the cut-off still latches at packet 4444.
 
 ## 6. Where to look in the code
-- `qnx/guardd.c`: the QNX part. I/O thread (SCHED_FIFO 200) receives UDP and `MsgSend`s to the safety thread (SCHED_FIFO 250), which computes distance-to-nerve and latches the simulated cut-off. `ClockCycles()` timing.
+- `qnx/guardd.c`: the QNX part. I/O thread (SCHED_FIFO 200) receives UDP and `MsgSend`s to the safety thread (SCHED_FIFO 250), which keeps the simulated output off until 50 valid in-sequence packets have arrived, then computes distance-to-nerve and latches the simulated cut-off. `ClockCycles()` timing.
+- `qnx/guardsup.c`: the supervisor. Starts `guardd`, waits for it to end for any reason and prints the final output state. It runs on the same computer as `guardd`; it is not an independent hardware circuit.
 - `qnx/gfx.c`: the stand-in for the AR renderer that saturates the CPUs and crashes.
 - `sim/sim.py`: synthetic nerve curve and tool-path generator.
 

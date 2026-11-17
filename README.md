@@ -9,32 +9,85 @@ A real-time **proximity safety monitor** on **QNX 8.0**: when a (simulated) hand
 
 ```
  Linux host                              QNX 8.0 guest (QEMU)
- sim/sim.py  --UDP 16-byte packets-->   io thread (SCHED_FIFO 200)
- (synthetic tool path @ 1 kHz)                 | MsgSend -> fixed-priority channel (QNX native IPC)
-                                               v
-                                        safety thread (SCHED_FIFO 250, stays 250 while working)
-                                          distance to nerve polyline
-                                          < 2.0 mm, a non-finite reading, or no packet for 20 ms (watchdog)
-                                            -> latched cut-off (simulated GPIO)
-                                          ClockCycles() latency log
+ sim/sim.py  --UDP 16-byte packets-->   guardsup (SCHED_FIFO 251): starts guardd, waits for it to end
+ (synthetic tool path @ 1 kHz)            |
+                                          +-- guardd
+                                              io thread (SCHED_FIFO 200)
+                                                 | MsgSend -> fixed-priority channel (QNX native IPC)
+                                                 v
+                                              safety thread (SCHED_FIFO 250, stays 250 while working)
+                                                output starts OFF; ON after 50 valid in-sequence packets
+                                                distance to nerve polyline
+                                                < 2.0 mm, a non-finite reading, no packet for 20 ms (watchdog),
+                                                5 packets lost in a row, or a repeated sequence number
+                                                  -> latched cut-off (simulated output)
+                                                ClockCycles() latency log
 ```
 
-QNX features used: native message passing (`MsgSend`/`MsgReceive`/`MsgReply`) on a `_NTO_CHF_FIXED_PRIORITY` channel, `TimerTimeout` kernel timeouts for the input watchdog, `SCHED_FIFO` priorities, `ClockCycles()` + `SYSPAGE` for cycle-accurate timing, `libsocket`.
+QNX features used: native message passing (`MsgSend`/`MsgReceive`/`MsgReply`) on a `_NTO_CHF_FIXED_PRIORITY` channel, `TimerTimeout` kernel timeouts for the input watchdog, `SCHED_FIFO` priorities, `ClockCycles()` + `SYSPAGE` for cycle-accurate timing, `posix_spawn` + `waitpid` for the supervisor, `libsocket`.
 
 **Why the fixed-priority channel matters:** by default a QNX thread receiving a message runs at the *sender's* priority. We measured it: with a default channel the safety thread ran at **200** (the io thread's priority) while handling every packet, not 250. `tools/ab-priority.sh` builds both variants; `guardd` prints the priority it actually ran at.
+
+## The simulated output
+
+There is no real output pin. The output is two values and the lines printed when they change:
+
+- `enable`, a flag inside `guardd`. Only the safety thread writes it. It is set to ON in one place and never again in the life of the process.
+- `permit`, held by the supervisor `guardsup`. It is ON while the `guardd` process is alive.
+
+The output is ON only when both are ON.
+
+| State | Output | How it is left |
+|---|---|---|
+| STARTUP | OFF | 50 valid in-sequence packets in a row turn the output ON. A bad packet or 20 ms of silence starts the count again; it does not latch. |
+| ENABLED | **ON** | Any fault below latches the cut-off. |
+| CUTOFF | OFF, latched | Only by the end of the process. There is no reset. |
+| guardd gone | OFF | `guardsup` prints the final line and exits. Nothing restarts `guardd`. |
+
+`guardd` refuses to start (one `REFUSED:` line, exit status 2, 3 or 4) if the nerve file is not valid, a real-time priority is refused, or the channel or UDP port cannot be set up. Each state change writes one live line to stderr (`guardd: STATE ...`), so the line exists even if the process is killed later.
+
+To use the system again after a cut-off, a person starts a new run. The new `guardd` begins in STARTUP with the output OFF.
 
 ## Run
 
 **Judges: see [docs/BUILD_AND_RUN.md](docs/BUILD_AND_RUN.md)** for the full build and run instructions (it lists exactly which steps we tested).
 
-Short version, once QNX and the VM are set up (WSL2 or Ubuntu): `tools/boot-qemu.sh <image dir>`, then
-- `./run.sh breach`: tool ends 1.0 mm from the nerve, cut-off expected at packet 4444
-- `./run.sh safe`: tool stops 4.0 mm away, no cut-off
-- `./run.sh nan`: safe path with one corrupted (non-finite) reading at packet 2500, cut-off expected there
-- `./run.sh dropout`: safe path, but the sender goes silent for 200 ms half-way, watchdog cut-off expected
-- `./run_isolation.sh`: a CPU-saturating "renderer" crashes mid-run, cut-off must still fire
+Short version, once QNX and the VM are set up (WSL2 or Ubuntu): `tools/boot-qemu.sh <image dir>`, then `./run.sh <scenario>`, or `tools/verify.sh` to run all of them and compare each with `docs/hackathon/expected/<scenario>.txt`.
+
+| Scenario | What the sender does | Line it must print |
+|---|---|---|
+| `breach` | path ends 1.0 mm from the centreline | `CUTOFF (proximity): latched at seq=4444, distance=2.00 mm` |
+| `safe` | path stops 4.0 mm away | `CUTOFF: not triggered` and `watchdog (20 ms): 0 expiry(ies)` |
+| `nan` | safe path, one non-finite reading at packet 2500 | `CUTOFF (bad input): latched at seq=2500` |
+| `dropout` | safe path, silent for 200 ms after packet 2499 | `CUTOFF (watchdog): no input for 20 ms after seq=2499` |
+| `gap` | safe path; packet 1000 is never sent (one lost: tolerated), then 2500 to 2504 (five in a row) | `CUTOFF (sequence gap): 5 packets lost before seq=2505 (limit 5)` |
+| `frozen` | safe path to packet 2499, then that same packet again and again at 1 kHz | `CUTOFF (repeated sequence): seq=2499 arrived after seq=2499` |
+| `idle` | sends nothing for 3 s, then the end marker | `ENABLE: never enabled (packets=0, startup resets=0)` |
+| `badnerve` | nothing; the nerve file is the single line `1.0,2.0,nan` | `REFUSED: invalid nerve file` and `SUPERVISOR: guardd refused to start (status 2)` |
+| `noend` | 200 packets of the safe path, then stops with no end marker | `END: no end marker; run closed after 1000 ms of silence` |
+| `kill` | safe path; `guardd` gets SIGKILL about 2.5 s in | `CUTOFF (guardd exited): guardd killed by signal 9; output OFF` |
+
+`./run_isolation.sh`: a CPU-saturating "renderer" crashes mid-run, cut-off must still fire.
+
+**Status of this table (2026-11-17).** `breach`, `safe`, `nan` and `dropout` were run on QNX/QEMU before the start-up state, the supervisor and the sequence checks were added. The code for all ten rows as it is now has been compiled with `qcc` and its logic run on Linux with stand-ins for the QNX calls. **It has not been run on QNX yet.** This paragraph is replaced by the measured result once `tools/verify.sh` has been run on QNX.
+
+## Constants
+
+Every number here is our own assumption for a simulation. None is a clinical figure.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `THRESHOLD_MM` | 2.0 mm | Distance from the tool tip to the nerve centreline below which the cut-off latches. Not a surface clearance. |
+| `WATCHDOG_MS` | 20 ms | While enabled, this long with no packet latches the cut-off. |
+| `STARTUP_PACKETS` | 50 | Valid in-sequence packets needed before the output comes on (50 ms at 1 kHz). |
+| `GAP_LIMIT` | 5 | This many or more packets lost in a row latches the cut-off. Smaller gaps are counted and tolerated. **Not backed by data yet:** no run has measured how many packets are lost in a row. |
+| Frozen-sender rule | first one | The first sequence number that is equal to or lower than the one before latches the cut-off. |
+| `END_SILENCE_MS` | 1000 ms | After at least one packet, this long with no datagram closes the run and writes the report. |
+| `SUP_PRIO` | 251 | Supervisor priority, one above the safety thread. |
 
 ## Results (QEMU, 5000 packets at 1 kHz per run)
+
+**These numbers predate the start-up state, the supervisor and the sequence checks.** They will be measured again on the final build.
 
 | scenario | cut-off | decision latency at cut-off | mean | p99 | max |
 |---|---|---|---|---|---|
@@ -45,7 +98,7 @@ Short version, once QNX and the VM are set up (WSL2 or Ubuntu): `tools/boot-qemu
 
 Latency = packet arrival in the guest to decision made. It excludes network and sender time.
 
-**Watchdog:** armed by the first packet, then every `MsgReceive` carries a 20 ms kernel timeout (`TimerTimeout`). If input goes silent (tracker unplugged, sender crashed, network stalled) the cut-off latches. 20 ms is a design choice matching the latency budget; a false trip from a host stall is possible but safe-sided, and we have not yet measured the false-trip rate over many runs.
+**Watchdog:** armed once a valid packet has been counted, then every `MsgReceive` carries a 20 ms kernel timeout (`TimerTimeout`). Before the output is enabled, silence only starts the start-up count again. Once enabled, silence (tracker unplugged, sender crashed, network stalled) latches the cut-off. A wake-up that is neither a packet nor a timeout does not push the watchdog back: the silence is measured from the last packet. 20 ms is our own design choice; a false trip from a host stall is possible but safe-sided, and we have not yet measured the false-trip rate over many runs.
 
 ## Isolation demo (`./run_isolation.sh`)
 
@@ -61,7 +114,45 @@ Latency = packet arrival in the guest to decision made. It excludes network and 
 [docs/TIMING_STUDY.md](docs/TIMING_STUDY.md): about 280,000 packets over 56 runs, with and without the CPU-saturating process. No packet came near the 20 ms budget; the cut-off decision never exceeded 12.2 us. Rare 2-10 ms tail events exist, so this is behaviour on an emulator, **not** a hard-real-time guarantee.
 
 ## Known limits / not built yet
-- Single lost packets are not detected (a 1 ms gap is under the 20 ms watchdog); UDP loss is real (one study condition received 149,718 of 150,000 packets). Sequence-gap counting would be the next step.
-- Watchdog false-trip rate over many long runs not yet measured.
-- The timing study predates the watchdog (the watchdog adds one kernel call per packet).
+
+**The supervisor**
+
+1. `guardsup` runs on the same computer, the same kernel, the same clock and the same power as `guardd`. It is **not an independent hardware circuit**. A kernel fault, a frozen VM or a paused QEMU stops both at once, and nothing is printed. Real equipment would need a separate hardware path; this project does not have one and does not claim one.
+2. There is no physical output. `enable` and `permit` are a flag and a process state, and "output OFF" is a printed line. "The supervisor owns the output" describes the model, not a wire.
+3. A **hung** `guardd` is not detected. If the safety thread stops running while ENABLED but the process stays alive, `enable` stays ON and `guardsup` sees a live child. There is no heartbeat.
+4. Nobody watches `guardsup`. If it is killed, `guardd` runs on unsupervised and no line says so.
+5. The time from `guardd` dying to the supervisor line is not measured.
+
+**The input**
+
+6. UDP is not authenticated. A host that can reach the port can end the run, force a cut-off, or replace a silenced sender with false far-away positions that keep the output on. In the demo the port is reachable only through the QEMU forward from host `127.0.0.1`.
+7. There is no check on the age of a sample: host and guest share no clock. A sender that sends old positions under fresh sequence numbers is trusted.
+8. Many small gaps never trip. Losing every second packet halves the real rate and only raises the `gaps` count. UDP loss is real: one timing-study condition received 149,718 of 150,000 packets.
+9. One duplicated or reordered datagram causes a cut-off. That is a false trip in the safe direction.
+10. Sequence numbers do not wrap (49.7 days at 1 kHz).
+11. The io thread and the safety thread share one address space. A memory fault in the code that handles network input could corrupt the safety thread's state.
+
+**The watchdog**
+
+12. It reports silence as the safety thread sees it. A silent sender, a starved io thread and a paused emulator look the same.
+13. "20 ms" is the armed timeout. Detection is 20 ms plus scheduling and timer resolution (20.3 ms measured once on QEMU, before these changes).
+14. False trips from host or emulator pauses are possible. Their rate over many long runs is not yet measured.
+
+**Start, end and reset**
+
+15. There is no reset and no restart. After any cut-off a person must start a new run.
+16. With no sender at all and every end marker lost, `guardd` waits for ever (output off).
+17. Ending a run always leaves the output off, including a run closed by 1000 ms of silence.
+
+**Meaning of the numbers**
+
+18. 2.0 mm, 20 ms, 50 packets and 5 lost packets are our own assumptions. `GAP_LIMIT` = 5 in particular has no measurement behind it yet.
+19. Distance is from the tool tip to the nerve centreline. There is no nerve radius, tool radius or tracking uncertainty in the model.
+20. The cut-off removes handpiece power in the model. It does not stop the hand.
+21. All timings are QEMU emulator timings, not hardware.
+
+**Not done yet**
+
+- The start-up state, supervisor and sequence checks have not been run on QNX (see "Status of this table" above).
+- The results tables and the timing study predate those changes and predate the watchdog (the watchdog adds one kernel call per packet).
 - Hardware numbers (needs a board); the demo video (< 3 min).
