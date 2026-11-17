@@ -9,9 +9,10 @@
  *
  * The simulated output starts OFF. It is enabled once, after STARTUP_PACKETS
  * valid in-sequence packets. Decision while enabled: if the tool tip comes
- * within THRESHOLD_MM of the nerve centreline, a reading is not finite, or the
- * input goes silent, "cut the handpiece" (a flag + a log line; there is no
- * real output pin). The cut-off stays latched until the process exits.
+ * within THRESHOLD_MM of the nerve centreline, a reading is not finite, the
+ * input goes silent, GAP_LIMIT or more packets in a row are missing, or a
+ * sequence number does not advance, "cut the handpiece" (a flag + a log line;
+ * there is no real output pin). The cut-off stays latched until the process exits.
  *
  * Latency measured here = ClockCycles() at packet arrival (right after
  * recvfrom returns) -> ClockCycles() once the decision is made. It does NOT
@@ -49,6 +50,9 @@
 #define STARTUP_PACKETS 50   /* valid in-sequence packets needed before the output is enabled (our own assumption) */
 #endif
 
+#ifndef GAP_LIMIT
+#define GAP_LIMIT 5          /* this many or more packets lost in a row -> cut off (our own assumption, no data behind it yet) */
+#endif
 #define END_SILENCE_MS    1000   /* after at least one packet: this long with no datagram closes the run */
 #define IO_RCV_TIMEOUT_MS 100    /* how often the io thread wakes to check for that silence */
 
@@ -78,7 +82,9 @@ static int    n_lat = 0;
 
 static int run_prio_min = 1000, run_prio_max = -1;
 static int bad_input = 0;                  /* packets with non-finite coordinates (treated as a breach) */
-static const char *cutoff_reason = "";      /* "proximity", "bad input" or "watchdog" */
+static const char *cutoff_reason = "";      /* "proximity", "bad input", "watchdog", "sequence gap" or "repeated sequence" */
+static uint32_t gap_lost = 0;               /* sequence gap cut-off: packets missing before the latching packet */
+static uint32_t rep_prev = 0;               /* repeated sequence cut-off: the number seen just before */
 static int    wd_trips = 0;                 /* watchdog expiries (only the first latches; later ones are counted) */
 static double wd_gap_ms = 0;                /* measured silence when the watchdog first fired */
 static uint32_t wd_last_seq = 0;            /* last packet seen before the silence */
@@ -93,7 +99,7 @@ static int      cutoff_recorded = 0;        /* 1 once the distance and latency o
 static double   cutoff_lat_us = 0;
 static float    cutoff_dist = 0;
 static int      io_done = 0;
-/* Sequence counters. Counting only: a gap or a repeat is recorded, it does not cut off. */
+/* Sequence counters. They run in every state, also after a cut-off. */
 static unsigned seq_gaps = 0;               /* times one or more sequence numbers were missing */
 static unsigned long long seq_lost = 0;     /* missing sequence numbers in total */
 static unsigned seq_max_gap = 0;            /* most numbers missing in a row */
@@ -290,7 +296,7 @@ static void *safety_thread(void *arg)
         int latched_here = 0, enabled_here = 0;
         if (state == ST_STARTUP) {
             /* a failing packet starts the count again; it does not latch (the output is off) */
-            int ok = !bad && d >= THRESHOLD_MM;
+            int ok = !repeat && !bad && d >= THRESHOLD_MM;
             int prev = good;
             if (!ok)          good = 0;
             else if (in_seq)  good++;
@@ -301,7 +307,12 @@ static void *safety_thread(void *arg)
                 state = ST_ENABLED; was_enabled = 1; enable_seq = m.p.seq; enabled_here = 1;
             }
         } else if (state == ST_ENABLED) {
-            if (bad)                     latched_here = latch("bad input", m.p.seq);
+            /* Sequence first: a packet in the wrong order is not a new measurement, so its
+             * content is not used to pick the reason. A repeated number is the only sign of a
+             * sender that keeps resending old data (that keeps the watchdog quiet for ever). */
+            if (repeat)                  { latched_here = latch("repeated sequence", m.p.seq); if (latched_here) rep_prev = last_seq; }
+            else if (lost >= GAP_LIMIT)  { latched_here = latch("sequence gap", m.p.seq);      if (latched_here) gap_lost = lost; }
+            else if (bad)                latched_here = latch("bad input", m.p.seq);
             else if (d < THRESHOLD_MM)   latched_here = latch("proximity", m.p.seq);
         }                                /* ST_CUTOFF: nothing can change the output */
         uint64_t t_done = ClockCycles();
@@ -447,6 +458,10 @@ int main(int argc, char **argv)
     else if (cutoff_latched && strcmp(cutoff_reason, "watchdog") == 0)
         printf("CUTOFF (watchdog): no input for %d ms after seq=%u; measured silence when it fired = %.1f ms\n",
                WATCHDOG_MS, wd_last_seq, wd_gap_ms);
+    else if (cutoff_latched && strcmp(cutoff_reason, "sequence gap") == 0)
+        printf("CUTOFF (sequence gap): %u packets lost before seq=%u (limit %d)\n", gap_lost, cutoff_seq, GAP_LIMIT);
+    else if (cutoff_latched && strcmp(cutoff_reason, "repeated sequence") == 0)
+        printf("CUTOFF (repeated sequence): seq=%u arrived after seq=%u\n", cutoff_seq, rep_prev);
     else if (cutoff_latched)
         printf("CUTOFF (%s): latched at seq=%u, distance=%.2f mm, decision latency=%.1f us (< 20000 us target: %s)\n",
                cutoff_reason, cutoff_seq, cutoff_dist, cutoff_lat_us, cutoff_lat_us < 20000.0 ? "YES" : "NO");

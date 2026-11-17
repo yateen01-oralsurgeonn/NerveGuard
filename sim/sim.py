@@ -5,10 +5,14 @@ Writes a synthetic nerve centreline (nerve.csv, mm) and streams a simulated
 drill-tip path to guardd over UDP at a fixed rate.
 
   sim.py nerve  <out.csv>
-  sim.py stream <host> <port> <breach|safe|nan|dropout|idle> [--hz 1000] [--seconds 5] [--no-end]
+  sim.py stream <host> <port> <breach|safe|nan|dropout|idle|gap|frozen> [--hz 1000] [--seconds 5] [--no-end]
   (nan     = the safe path with one corrupted, non-finite reading half-way: guardd must trip)
   (dropout = the safe path, but the sender goes silent for 200 ms half-way: the watchdog must trip)
   (idle    = sends no position at all for --seconds, then the end marker: the output must never come on)
+  (gap     = the safe path, but packet 1000 is never sent (one lost: tolerated), then 2500 to 2504
+             (five in a row: guardd must cut off at the next packet))
+  (frozen  = the safe path up to packet 2499, then that same packet again and again at the same rate:
+             the watchdog stays quiet, so guardd must cut off on the repeated sequence number)
   (--no-end = stop without sending the end marker: guardd must close the run by itself after 1000 ms)
 """
 import math, socket, struct, sys, time
@@ -52,7 +56,9 @@ def main():
         steps = int(hz * secs)
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         t0 = time.perf_counter()
-        path_mode = "safe" if mode in ("nan", "dropout") else mode
+        path_mode = "safe" if mode in ("nan", "dropout", "gap", "frozen") else mode
+        gap_skip = {1000, 2500, 2501, 2502, 2503, 2504}      # packet numbers the gap mode never sends
+        last_pkt = None
         pause = 0.0
         sent = 0
         if mode == "idle":                       # no sender at all: stay silent, then end the run
@@ -66,8 +72,13 @@ def main():
                 t_end = time.perf_counter() + pause
                 while time.perf_counter() < t_end:
                     pass
-            s.sendto(PKT.pack(i, x, y, z), (host, port))
-            sent += 1
+            pkt = PKT.pack(i, x, y, z)
+            if mode == "frozen" and i >= steps // 2 and last_pkt is not None:
+                pkt = last_pkt                   # sender stuck: same number, same position, same rate
+            last_pkt = pkt
+            if not (mode == "gap" and i in gap_skip):
+                s.sendto(pkt, (host, port))
+                sent += 1
             while time.perf_counter() < t0 + pause + i / hz:
                 pass
         if "--no-end" not in sys.argv:

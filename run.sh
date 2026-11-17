@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build guardd + guardsup for QNX 8.0 (x86_64), copy to the QEMU guest, run a scenario, fetch the log.
-# Usage: ./run.sh [breach|safe|nan|dropout|idle|badnerve|noend|kill]
+# Usage: ./run.sh [breach|safe|nan|dropout|gap|frozen|idle|badnerve|noend|kill]
 # Run as the normal user (the QNX licence is per-user), inside WSL.
 # Needs: QNX SDP at ~/qnx/qnx800, VM up with SSH on :2222 (key ~/.ssh/qnx_vm) and UDP 5005 forwarded.
 # Simulation only: synthetic geometry, no patient data, not a medical device. Emulator (QEMU) timings.
@@ -8,8 +8,8 @@
 set -e
 MODE=${1:-breach}
 case "$MODE" in
-    breach|safe|nan|dropout|idle|badnerve|noend|kill) ;;
-    *) echo "usage: ./run.sh [breach|safe|nan|dropout|idle|badnerve|noend|kill]" >&2; exit 64 ;;
+    breach|safe|nan|dropout|gap|frozen|idle|badnerve|noend|kill) ;;
+    *) echo "usage: ./run.sh [breach|safe|nan|dropout|gap|frozen|idle|badnerve|noend|kill]" >&2; exit 64 ;;
 esac
 HERE="$(cd "$(dirname "$0")" && pwd)"
 KEY=$HOME/.ssh/qnx_vm
