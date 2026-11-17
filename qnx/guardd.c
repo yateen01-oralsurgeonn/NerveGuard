@@ -93,6 +93,12 @@ static int      cutoff_recorded = 0;        /* 1 once the distance and latency o
 static double   cutoff_lat_us = 0;
 static float    cutoff_dist = 0;
 static int      io_done = 0;
+/* Sequence counters. Counting only: a gap or a repeat is recorded, it does not cut off. */
+static unsigned seq_gaps = 0;               /* times one or more sequence numbers were missing */
+static unsigned long long seq_lost = 0;     /* missing sequence numbers in total */
+static unsigned seq_max_gap = 0;            /* most numbers missing in a row */
+static unsigned seq_repeated = 0;           /* packets whose number was equal to or lower than the one before */
+static unsigned malformed = 0;              /* datagrams of the wrong size (io thread; read after it has ended) */
 static int      end_by_silence = 0;         /* 1: the run was closed by silence, not by the end marker */
 static int      sock = -1;                  /* UDP socket, bound in main before the threads start */
 static int      coid = -1;                  /* io thread's connection to the safety thread's channel */
@@ -262,6 +268,10 @@ static void *safety_thread(void *arg)
             break;
         }
         int in_seq = have_last && m.p.seq == last_seq + 1;
+        int repeat = have_last && m.p.seq <= last_seq;
+        uint32_t lost = (have_last && m.p.seq > last_seq + 1) ? m.p.seq - last_seq - 1 : 0;
+        if (lost)   { seq_gaps++; seq_lost += lost; if (lost > seq_max_gap) seq_max_gap = lost; }
+        if (repeat) seq_repeated++;
         last_rx = m.t_rx; wd_ref = m.t_rx;
         if (n_lat < 20) {                       /* audit: the priority this thread actually runs at while working */
             int pol; struct sched_param sp;
@@ -329,6 +339,7 @@ static void *io_thread(void *arg)
     int got_data = 0;                    /* at least one data packet was handed to the safety thread */
     for (;;) {
         req_t m; rep_t r;
+        unsigned char buf[sizeof(pkt_t) + 1];   /* one byte more than a packet, so an oversize datagram is seen as one */
         ssize_t n = -1;
         int ready = 1;
         if (use_poll) {
@@ -336,7 +347,7 @@ static void *io_thread(void *arg)
             ready = poll(&pf, 1, IO_RCV_TIMEOUT_MS) > 0;
             if (!ready) errno = EAGAIN;
         }
-        if (ready) n = recvfrom(sock, &m.p, sizeof m.p, 0, NULL, NULL);
+        if (ready) n = recvfrom(sock, buf, sizeof buf, 0, NULL, NULL);
         m.t_rx = ClockCycles();
         if (n < 0) {                     /* nothing arrived */
             if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR && errno != ETIMEDOUT)
@@ -351,7 +362,8 @@ static void *io_thread(void *arg)
             continue;
         }
         last_dgram = m.t_rx;
-        if (n != (ssize_t)sizeof m.p) continue;
+        if (n != (ssize_t)sizeof m.p) { malformed++; continue; }   /* not a position packet: counted, not used */
+        memcpy(&m.p, buf, sizeof m.p);
         if (m.p.seq != END_SEQ) got_data = 1;
         MsgSend(coid, &m, sizeof m, &r, sizeof r);
         if (m.p.seq == END_SEQ) break;
@@ -442,6 +454,8 @@ int main(int argc, char **argv)
         printf("CUTOFF: not triggered (tool stayed outside %.1f mm)\n", THRESHOLD_MM);
     printf("watchdog (%d ms): %d expiry(ies)%s\n", WATCHDOG_MS, wd_trips,
            wd_trips && strcmp(cutoff_reason, "watchdog") ? " (after the cut-off had already latched)" : "");
+    printf("sequence: gaps=%u lost=%llu max_gap=%u repeated=%u malformed=%u\n",
+           seq_gaps, seq_lost, seq_max_gap, seq_repeated, malformed);
     if (bad_input) printf("BAD INPUT: %d packet(s) had non-finite coordinates and were treated as a breach\n", bad_input);
     if (end_by_silence)
         printf("END: no end marker; run closed after %d ms of silence\n", END_SILENCE_MS);
