@@ -69,7 +69,7 @@ Short version, once QNX and the VM are set up (WSL2 or Ubuntu): `tools/boot-qemu
 
 `./run_isolation.sh`: a CPU-saturating "renderer" crashes mid-run, cut-off must still fire.
 
-**Status of this table (2026-11-17).** `breach`, `safe`, `nan` and `dropout` were run on QNX/QEMU before the start-up state, the supervisor and the sequence checks were added. The code for all ten rows as it is now has been compiled with `qcc` and its logic run on Linux with stand-ins for the QNX calls. **It has not been run on QNX yet.** This paragraph is replaced by the measured result once `tools/verify.sh` has been run on QNX.
+**Status of this table (2026-11-29).** All ten rows were run on QNX 8.0 on QEMU with the current code: `tools/verify.sh` printed `10/10 PASS`. In three further runs of `dropout` and `safe` the watchdog fired 20 to 25 ms after the last packet and `safe` had no false trip. One earlier test run (17 Nov) measured a watchdog cut-off at 120 ms and one false trip in `safe`; neither repeated, and the cause is not known.
 
 ## Constants
 
@@ -104,7 +104,7 @@ Latency = packet arrival in the guest to decision made. This is **decision time,
 
 `qnx/gfx.c` stands in for the AR renderer: 4 threads pin all 4 guest CPUs at ordinary priority, then it **crashes with a null-pointer write (SIGSEGV)** 2 s into the 5 s procedure. `guardd` is a separate process with its own address space, so the crash cannot corrupt it (memory protection, which any protected-memory OS gives). The QNX-specific part is timing: the safety thread is `SCHED_FIFO` 250 on a fixed-priority channel, so the renderer, which runs at ordinary priority, does not get a CPU ahead of it. The table shows what that measured on QEMU; the figures under load are somewhat higher, not identical.
 
-Both rows were measured before the supervisor and the start-up state were added. `run_isolation.sh` now starts `guardd` through `guardsup`; that version has not been run on QNX yet.
+Both rows were measured before the supervisor and the start-up state were added. On 2026-11-29 `run_isolation.sh` was run again with the current `guardd` under `guardsup`: both cases latched at seq 4444, the crashing `gfx` exited with SIGSEGV (139), and the supervisor ended with output OFF.
 
 | case | gfx process | cut-off | decision latency | mean | p99 | max |
 |---|---|---|---|---|---|---|
@@ -155,6 +155,5 @@ Both rows were measured before the supervisor and the start-up state were added.
 
 **Not done yet**
 
-- The start-up state, supervisor and sequence checks have not been run on QNX (see "Status of this table" above).
 - The results tables and the timing study predate those changes and predate the watchdog (the watchdog adds one kernel call per packet).
 - Hardware numbers (needs a board); the demo video (< 3 min).

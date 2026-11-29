@@ -70,7 +70,7 @@ tools/verify.sh        # runs all ten run.sh scenarios and prints PASS or FAIL f
 If your SDP is not in `~/qnx/qnx800`, set `QNX_ROOT=/path/to/qnx800` first.
 Each script builds `qnx/guardd.c` and `qnx/guardsup.c` with `qcc`, copies them to the guest, starts `guardsup` as root (needed for the real-time priorities; it starts `guardd`), streams a simulated tool path from `sim/sim.py` at 1 kHz over UDP, and prints the result. Per-packet logs land in `build/latency_*.csv`. What the guest printed is kept in `build/out/<scenario>.err`, `.out` and `.status`.
 
-**Not yet run on QNX (2026-11-17):** the start-up state, the supervisor, the sequence checks, the scenarios `gap`, `frozen`, `idle`, `badnerve`, `noend` and `kill`, `tools/verify.sh`, and `run_isolation.sh` and `tools/ab-priority.sh` with the new `guardd`. The four older scenarios were run on QNX only with the earlier `guardd`. The new code was compiled with `qcc` and their logic was run on Linux with stand-ins for the QNX calls. The expected lines below for those parts are requirements, not results, until `tools/verify.sh` has been run on QNX.
+**Run on QNX 8.0 / QEMU (2026-11-29):** all ten scenarios (`tools/verify.sh`: `10/10 PASS`), `run_isolation.sh` and `tools/ab-priority.sh` (`200..200` with the default channel, `250..250` with the fixed-priority channel), with the current `guardd` and `guardsup`. The expected lines below are measured results.
 
 ### What a correct `./run.sh breach` looks like
 ```
