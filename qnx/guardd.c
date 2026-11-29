@@ -68,7 +68,15 @@ typedef struct { uint32_t seq; float x, y, z; } pkt_t;        /* 16 bytes, littl
 #pragma pack(pop)
 
 typedef struct { pkt_t p; uint64_t t_rx; } req_t;
-typedef struct { uint8_t tripped; float dist; } rep_t;
+typedef struct { uint8_t tripped; uint8_t state; uint8_t reason; float dist; } rep_t;
+
+/* Status datagram, io thread -> the sender of each position packet (plan S1, DEMO-SPEC 1.2).
+ * 12 bytes, little-endian: seq, state (0 STARTUP, 1 ENABLED, 2 CUTOFF), reason (0 none,
+ * 1 proximity, 2 bad input, 3 watchdog, 4 sequence gap, 5 repeated sequence), 0, distance.
+ * It is sent after MsgSend returns, so it never adds to the decision time. */
+#pragma pack(push, 1)
+typedef struct { uint32_t seq; uint8_t state, reason; uint16_t zero; float dist; } status_t;
+#pragma pack(pop)
 
 static float nx[MAX_NERVE_PTS], ny[MAX_NERVE_PTS], nz[MAX_NERVE_PTS];
 static int   n_nerve = 0;
@@ -93,6 +101,7 @@ static uint32_t wd_last_seq = 0;            /* last packet seen before the silen
 #define FIXED_PRIO 1   /* 1: safety thread keeps its own priority; 0: QNX default (inherits the sender's) */
 #endif
 
+static uint8_t cutoff_code = 0;             /* cutoff_reason as a status code; set after the decision, not in latch() */
 static volatile int cutoff_latched = 0;
 static uint32_t cutoff_seq = 0;             /* valid only while cutoff_latched is 1; no value means "unset" */
 static int      cutoff_recorded = 0;        /* 1 once the distance and latency of the latching packet are stored */
@@ -213,6 +222,13 @@ static int latch(const char *reason, uint32_t seq)
     return 1;
 }
 
+static uint8_t reason_code(const char *r)
+{
+    static const char *const names[] = { "proximity", "bad input", "watchdog", "sequence gap", "repeated sequence" };
+    for (int i = 0; i < 5; i++) if (strcmp(r, names[i]) == 0) return (uint8_t)(i + 1);
+    return 0;
+}
+
 static void say_cutoff(void)
 {
     char b[160];
@@ -269,7 +285,8 @@ static void *safety_thread(void *arg)
         if (m.p.seq == END_SEQ) {        /* end of the run: the output goes off and stays off */
             static const char ended[] = "guardd: STATE ENDED output=OFF\n";
             enable = 0;
-            r.tripped = cutoff_latched; r.dist = 0; MsgReply(rcvid, 0, &r, sizeof r);
+            r.tripped = cutoff_latched; r.state = (uint8_t)state; r.reason = cutoff_code; r.dist = 0;
+            MsgReply(rcvid, 0, &r, sizeof r);
             say(ended, (int)sizeof ended - 1, sizeof ended);
             break;
         }
@@ -323,7 +340,9 @@ static void *safety_thread(void *arg)
         if (n_lat < MAX_SAMPLES) { lat_us[n_lat] = us; lat_seq[n_lat] = m.p.seq; lat_dist[n_lat] = d; n_lat++; }
         last_seq = m.p.seq; have_last = 1;
 
-        r.tripped = cutoff_latched; r.dist = d;
+        /* after t_done: the code lookup is not part of the decision time */
+        if (cutoff_latched && !cutoff_code) cutoff_code = reason_code(cutoff_reason);
+        r.tripped = cutoff_latched; r.state = (uint8_t)state; r.reason = cutoff_code; r.dist = d;
         MsgReply(rcvid, 0, &r, sizeof r);
         if (enabled_here) {
             char b[96];
@@ -351,6 +370,8 @@ static void *io_thread(void *arg)
     for (;;) {
         req_t m; rep_t r;
         unsigned char buf[sizeof(pkt_t) + 1];   /* one byte more than a packet, so an oversize datagram is seen as one */
+        struct sockaddr_in src;                 /* the sender, for the status datagram */
+        socklen_t src_len = sizeof src;
         ssize_t n = -1;
         int ready = 1;
         if (use_poll) {
@@ -358,7 +379,7 @@ static void *io_thread(void *arg)
             ready = poll(&pf, 1, IO_RCV_TIMEOUT_MS) > 0;
             if (!ready) errno = EAGAIN;
         }
-        if (ready) n = recvfrom(sock, buf, sizeof buf, 0, NULL, NULL);
+        if (ready) n = recvfrom(sock, buf, sizeof buf, 0, (struct sockaddr *)&src, &src_len);
         m.t_rx = ClockCycles();
         if (n < 0) {                     /* nothing arrived */
             if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR && errno != ETIMEDOUT)
@@ -376,8 +397,13 @@ static void *io_thread(void *arg)
         if (n != (ssize_t)sizeof m.p) { malformed++; continue; }   /* not a position packet: counted, not used */
         memcpy(&m.p, buf, sizeof m.p);
         if (m.p.seq != END_SEQ) got_data = 1;
-        MsgSend(coid, &m, sizeof m, &r, sizeof r);
+        int sent_ok = MsgSend(coid, &m, sizeof m, &r, sizeof r) != -1;
         if (m.p.seq == END_SEQ) break;
+        if (!sent_ok) continue;              /* no decision came back: no status to report */
+        /* Status back to the sender, after the decision. Best effort: it never blocks, and a lost
+         * status changes nothing here (the host side then treats the output as off, DEMO-SPEC 1.3). */
+        status_t st = { .seq = m.p.seq, .state = r.state, .reason = r.reason, .zero = 0, .dist = r.dist };
+        (void)sendto(sock, &st, sizeof st, MSG_DONTWAIT, (struct sockaddr *)&src, src_len);
     }
     io_done = 1;
     return NULL;

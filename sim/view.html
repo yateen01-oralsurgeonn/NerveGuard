@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NerveGuard live view</title>
+<style>
+  :root {
+    --bg: #0e1116; --panel: #161b22; --line: #2a313c; --text: #e6edf3; --muted: #8b949e;
+    --on: #2ea043; --off: #da3633; --wait: #6e7681; --nerve: #e3b341; --band: rgba(227, 179, 65, 0.16);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1000px; margin: 0 auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  #banner { border-radius: 10px; padding: 14px 18px; font-weight: 700; font-size: 30px; letter-spacing: 0.5px;
+    background: var(--wait); color: #fff; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  #banner.on { background: var(--on); }
+  #banner.off { background: var(--off); }
+  #banner small { font-size: 18px; font-weight: 600; opacity: 0.95; }
+  .row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; min-width: 0; }
+  .tile .k { color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: 0.6px; }
+  .tile .v { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  canvas { width: 100%; height: auto; aspect-ratio: 8 / 5.6; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; display: block; }
+  #note { min-height: 1.4em; color: var(--off); font-weight: 600; }
+  footer { color: var(--muted); font-size: 14px; }
+  footer strong { color: var(--text); }
+  @media (max-width: 640px) { .row { grid-template-columns: 1fr; } #banner { font-size: 22px; } }
+</style>
+</head>
+<body>
+<main>
+  <div id="banner"><span id="power">POWER OFF: waiting for guard</span><small id="powerwhy"></small></div>
+  <div class="row">
+    <div class="tile"><div class="k">distance (guardd)</div><div class="v" id="dist">&ndash;</div></div>
+    <div class="tile"><div class="k">guard state</div><div class="v" id="gstate">no status yet</div></div>
+    <div class="tile"><div class="k">packet</div><div class="v" id="seq">&ndash;</div></div>
+  </div>
+  <canvas id="c" width="1600" height="1120" aria-label="Side view: nerve centreline, 2 mm region and the tool tip"></canvas>
+  <div id="note"></div>
+  <footer>
+    <strong>Simulation only. QEMU emulator timings. Drawing is not to clinical scale.</strong><br>
+    Synthetic geometry, not a medical device. Tip position: the simulator. State, reason and distance: guardd on QNX 8.0.
+    Power: shown ON only while fresh ENABLED statuses arrive from guardd. Spoke speed is a drawing choice.
+  </footer>
+</main>
+<script>
+"use strict";
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+const $ = (id) => document.getElementById(id);
+let geo = null, st = null, angle = 0, lastT = performance.now();
+
+// Side view (x across, z up), 20 mm wide and 14 mm tall around the point the tool approaches:
+// 3 mm below the centreline to 11 mm above it, so the tip is in view from its start 10 mm above.
+const VIEW_W = 20, VIEW_H = 14, BELOW = 3;
+function toPx(x, z) {
+  const m = geo.mid, s = cv.width / VIEW_W;
+  return [(x - (m[0] - VIEW_W / 2)) * s, cv.height - (z - (m[2] - BELOW)) * s];
+}
+
+function drawScene() {
+  const W = cv.width, H = cv.height, s = W / VIEW_W;
+  ctx.clearRect(0, 0, W, H);
+  if (!geo) return;
+  // 1 mm grid
+  ctx.strokeStyle = "rgba(139,148,158,0.10)"; ctx.lineWidth = 1;
+  for (let k = 0; k <= VIEW_W; k++) { ctx.beginPath(); ctx.moveTo(k * s, 0); ctx.lineTo(k * s, H); ctx.stroke(); }
+  for (let k = 0; k <= VIEW_H; k++) { ctx.beginPath(); ctx.moveTo(0, H - k * s); ctx.lineTo(W, H - k * s); ctx.stroke(); }
+  // 2 mm region either side of the centreline (offset along the normal in the side view)
+  const p = geo.nerve.map((q) => toPx(q[0], q[2]));
+  const band = geo.threshold_mm * s;
+  const up = [], dn = [];
+  for (let i = 0; i < p.length; i++) {
+    const a = p[Math.max(0, i - 1)], b = p[Math.min(p.length - 1, i + 1)];
+    let nx = -(b[1] - a[1]), ny = b[0] - a[0]; const L = Math.hypot(nx, ny) || 1; nx /= L; ny /= L;
+    up.push([p[i][0] + nx * band, p[i][1] + ny * band]); dn.push([p[i][0] - nx * band, p[i][1] - ny * band]);
+  }
+  ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--band");
+  ctx.beginPath(); up.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]));
+  for (let i = dn.length - 1; i >= 0; i--) ctx.lineTo(dn[i][0], dn[i][1]); ctx.closePath(); ctx.fill();
+  // centreline
+  ctx.strokeStyle = "#e3b341"; ctx.lineWidth = 6; ctx.lineCap = "round";
+  ctx.beginPath(); p.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.stroke();
+  const left = p.find((q) => q[0] >= 24) || p[0];          // first centreline point inside the picture
+  ctx.fillStyle = "#e3b341"; ctx.font = "600 30px system-ui, sans-serif";
+  ctx.fillText("nerve centreline (synthetic)", 24, left[1] + 40);
+  ctx.fillStyle = "rgba(227,179,65,0.85)"; ctx.font = "26px system-ui, sans-serif";
+  ctx.fillText("2 mm region", 24, left[1] - band - 14);
+  // scale bar: 2 mm
+  ctx.strokeStyle = "#8b949e"; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(W - 24 - 2 * s, 40); ctx.lineTo(W - 24, 40); ctx.stroke();
+  ctx.fillStyle = "#8b949e"; ctx.font = "26px system-ui, sans-serif"; ctx.fillText("2 mm", W - 24 - 2 * s, 80);
+  // tool: shank and a disc with four spokes at the tip
+  if (st && st.x !== null) {
+    const [tx, tz] = toPx(st.x, st.z), r = 0.9 * s;
+    const color = st.power ? "#2ea043" : (st.off_seq ? "#8b949e" : "#6e7681");
+    ctx.fillStyle = "#c9d1d9";
+    ctx.fillRect(tx - 0.35 * s, tz - 9 * s, 0.7 * s, 9 * s - r);
+    ctx.fillStyle = color; ctx.beginPath(); ctx.arc(tx, tz, r, 0, 2 * Math.PI); ctx.fill();
+    ctx.strokeStyle = "#0e1116"; ctx.lineWidth = 7;
+    for (let k = 0; k < 4; k++) {
+      const a = angle + k * Math.PI / 2;
+      ctx.beginPath(); ctx.moveTo(tx, tz); ctx.lineTo(tx + Math.cos(a) * r * 0.92, tz + Math.sin(a) * r * 0.92); ctx.stroke();
+    }
+    ctx.fillStyle = "#0e1116"; ctx.beginPath(); ctx.arc(tx, tz, r * 0.18, 0, 2 * Math.PI); ctx.fill();
+  }
+}
+
+function render(now) {
+  const dt = (now - lastT) / 1000; lastT = now;
+  if (st && st.power) angle += dt * 2 * 2 * Math.PI;     // about 2 turns a second, a drawing choice
+  drawScene();
+  requestAnimationFrame(render);
+}
+
+function update(s) {
+  st = s;
+  const b = $("banner");
+  if (s.power) {
+    b.className = "on"; $("power").textContent = "POWER ON"; $("powerwhy").textContent = "";
+  } else if (s.off_seq) {
+    b.className = "off"; $("power").textContent = "POWER OFF";
+    $("powerwhy").textContent = s.reason + "  ·  seq " + s.off_seq;
+  } else {
+    b.className = ""; $("power").textContent = "POWER OFF: waiting for guard"; $("powerwhy").textContent = "";
+  }
+  $("dist").textContent = s.dist === null ? "–" : s.dist.toFixed(2) + " mm";
+  $("gstate").textContent = s.guard_state + (s.guard_state === "CUTOFF" ? " (" + s.guard_reason + ")" : "");
+  $("seq").textContent = s.seq ? String(s.seq) : "–";
+  $("note").textContent = (!s.power && s.off_seq) ? "bur stopped; hand position still tracked" : "";
+}
+
+fetch("/geometry").then((r) => r.json()).then((g) => { geo = g; });
+const es = new EventSource("/events");
+es.onmessage = (e) => update(JSON.parse(e.data));
+requestAnimationFrame(render);
+</script>
+</body>
+</html>
