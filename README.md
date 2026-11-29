@@ -24,7 +24,7 @@ A real-time **proximity safety monitor** on **QNX 8.0**: when a (simulated) hand
                                                 ClockCycles() latency log
 ```
 
-QNX features used: native message passing (`MsgSend`/`MsgReceive`/`MsgReply`) on a `_NTO_CHF_FIXED_PRIORITY` channel, `TimerTimeout` kernel timeouts for the input watchdog, `SCHED_FIFO` priorities, `ClockCycles()` + `SYSPAGE` for cycle-accurate timing, `posix_spawn` + `waitpid` for the supervisor, `libsocket`.
+QNX features used: a read-only resource manager, `/dev/nerveguard` (`resmgr_attach`, `iofunc`, `dispatch_*`), native message passing (`MsgSend`/`MsgReceive`/`MsgReply`) on a `_NTO_CHF_FIXED_PRIORITY` channel, `TimerTimeout` kernel timeouts for the input watchdog, `SCHED_FIFO` priorities, `ClockCycles()` + `SYSPAGE` for cycle-accurate timing, `posix_spawn` + `waitpid` for the supervisor, `libsocket`.
 
 **Why the fixed-priority channel matters:** by default a QNX thread receiving a message runs at the *sender's* priority. We measured it: with a default channel the safety thread ran at **200** (the io thread's priority) while handling every packet, not 250. `tools/ab-priority.sh` builds both variants; `guardd` prints the priority it actually ran at.
 

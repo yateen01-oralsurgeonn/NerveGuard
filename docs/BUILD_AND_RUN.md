@@ -116,6 +116,19 @@ The `safety thread priority while handling packets` line is the check that the s
 The cut-off packet (**4444**) is deterministic because the synthetic path is. The microsecond figures vary run to run on QEMU. If you see `REFUSED: cannot set ... priority`, `guardd` is not running as root in the guest; it exits with status 4 instead of running at a wrong priority.
 `./run_isolation.sh` prints two cases; in the second the `gfx` process exits with status 139 (SIGSEGV) and the cut-off still latches at packet 4444.
 
+### The status file `/dev/nerveguard`
+While `guardd` runs, any user in the guest can read its state as a file: `cat /dev/nerveguard`. `guardd` serves it as a QNX resource manager on its own channel and thread, at ordinary priority, separate from the safety thread. It has no write handler, so nothing can switch the output back on through it, and it disappears when `guardd` exits. `bash tools/dev-status.sh` reads it before, during and after a cut-off. Run on QNX 8.0 / QEMU, 2026-11-29 (10 s breach run, cut-off at packet 8887):
+```
+nr--r--r--  1 root root 0 2026-11-29 14:18 /dev/nerveguard
+output:      OFF
+state:       CUTOFF
+reason:      proximity
+cutoff_seq:  8887
+last_seq:    9710
+distance_mm: 1.26
+echo on > /dev/nerveguard   ->  Permission denied
+```
+
 ### Live view (optional)
 In a second WSL terminal: `python3 sim/view.py`, then open `http://localhost:8765` in a browser on Windows. Leave it open and run any scenario. The page shows the nerve centreline, the 2 mm region, the tool tip (from the simulator), `guardd`'s distance and state, and POWER ON / OFF. Power is ON only while `guardd` keeps sending fresh ENABLED statuses (20 ms, host clock), so a killed guard also turns it OFF (`no fresh status`). The cut-off stops the bur's spokes; the tip keeps moving, because the guard removes power and does not stop the hand.
 

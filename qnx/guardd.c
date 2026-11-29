@@ -36,6 +36,9 @@
 #include <poll.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#include <sys/iofunc.h>
+#include <sys/dispatch.h>
+#include <sys/resmgr.h>
 
 #define THRESHOLD_MM   2.0f
 #define PORT           5005
@@ -196,6 +199,12 @@ static int      startup_resets = 0;         /* times a run of good packets was b
 static int      was_enabled = 0;            /* the output was on at some point in this run */
 static uint32_t enable_seq = 0;             /* packet that completed the start-up count */
 static pthread_mutex_t start_gate = PTHREAD_MUTEX_INITIALIZER;   /* holds the io thread until STARTUP is printed */
+/* Published for /dev/nerveguard only. The safety thread writes them after each decision; the
+ * resource manager thread only reads them. A read can mix two packets' values: it is a status
+ * display, never an input to a decision. */
+static volatile uint32_t pub_seq = 0;       /* last data packet decided */
+static volatile float    pub_dist = -1.0f;  /* its distance to the nerve, mm (-1: none yet) */
+static volatile int      pub_ended = 0;     /* the run has ended (end marker or silence) */
 
 /* One live line per state change, written after the output has changed, so the line exists
  * even if the process is killed later. Plain write(): no stdio and no stdio lock in the
@@ -285,6 +294,7 @@ static void *safety_thread(void *arg)
         if (m.p.seq == END_SEQ) {        /* end of the run: the output goes off and stays off */
             static const char ended[] = "guardd: STATE ENDED output=OFF\n";
             enable = 0;
+            pub_ended = 1;
             r.tripped = cutoff_latched; r.state = (uint8_t)state; r.reason = cutoff_code; r.dist = 0;
             MsgReply(rcvid, 0, &r, sizeof r);
             say(ended, (int)sizeof ended - 1, sizeof ended);
@@ -340,8 +350,9 @@ static void *safety_thread(void *arg)
         if (n_lat < MAX_SAMPLES) { lat_us[n_lat] = us; lat_seq[n_lat] = m.p.seq; lat_dist[n_lat] = d; n_lat++; }
         last_seq = m.p.seq; have_last = 1;
 
-        /* after t_done: the code lookup is not part of the decision time */
+        /* after t_done: the code lookup and the published values are not part of the decision time */
         if (cutoff_latched && !cutoff_code) cutoff_code = reason_code(cutoff_reason);
+        pub_seq = m.p.seq; pub_dist = d;
         r.tripped = cutoff_latched; r.state = (uint8_t)state; r.reason = cutoff_code; r.dist = d;
         MsgReply(rcvid, 0, &r, sizeof r);
         if (enabled_here) {
@@ -409,6 +420,91 @@ static void *io_thread(void *arg)
     return NULL;
 }
 
+/* ---- /dev/nerveguard: a read-only QNX resource manager ---------------------------------
+ * `cat /dev/nerveguard` shows the guard's state as text. It is a separate channel served by a
+ * separate thread at ordinary priority: a reader can never send anything to the safety thread,
+ * and the file has no write handler, so nothing can switch the output back on through it (the
+ * cut-off is latched by design). The path disappears when guardd exits. */
+static const char *const STATE_NAMES[] = { "STARTUP", "ENABLED", "CUTOFF" };
+static resmgr_connect_funcs_t rm_connect;
+static resmgr_io_funcs_t      rm_io;
+static iofunc_attr_t          rm_attr;
+static dispatch_t            *rm_dpp;
+
+static int status_text(char *b, size_t cap)
+{
+    int st = state;                              /* one read of each shared value */
+    int on = enable;
+    uint32_t seq = pub_seq;
+    float dist = pub_dist;
+    char cs[16] = "-";
+    if (cutoff_latched) snprintf(cs, sizeof cs, "%u", cutoff_seq);
+    int n = snprintf(b, cap,
+        "NerveGuard status (simulation only, not a medical device)\n"
+        "output:      %s\n"
+        "state:       %s\n"
+        "reason:      %s\n"
+        "cutoff_seq:  %s\n"
+        "last_seq:    %u\n"
+        "distance_mm: %.2f\n"
+        "threshold:   %.1f mm, watchdog %d ms, channel %s\n",
+        on ? "ON" : "OFF",
+        pub_ended ? "ENDED" : STATE_NAMES[st >= 0 && st <= 2 ? st : 0],
+        cutoff_latched ? cutoff_reason : "none",
+        cs, seq, dist < 0 ? 0.0 : (double)dist,
+        THRESHOLD_MM, WATCHDOG_MS, FIXED_PRIO ? "fixed-priority" : "default");
+    return n < 0 ? 0 : (n >= (int)cap ? (int)cap - 1 : n);
+}
+
+static int rm_read(resmgr_context_t *ctp, io_read_t *msg, RESMGR_OCB_T *ocb)
+{
+    int status = iofunc_read_verify(ctp, msg, ocb, NULL);
+    if (status != EOK) return status;
+    if ((msg->i.xtype & _IO_XTYPE_MASK) != _IO_XTYPE_NONE) return ENOSYS;
+    char b[512];
+    int len = status_text(b, sizeof b);
+    size_t off = (size_t)ocb->offset, nbytes = 0;
+    if (off < (size_t)len) {
+        nbytes = (size_t)len - off;
+        if (nbytes > msg->i.nbytes) nbytes = msg->i.nbytes;
+    }
+    _IO_SET_READ_NBYTES(ctp, nbytes);
+    ocb->offset += (off_t)nbytes;
+    MsgReply(ctp->rcvid, (long)nbytes, b + off, nbytes);     /* reply now: b lives on this stack */
+    return _RESMGR_NOREPLY;
+}
+
+/* Called in main before the real-time threads start. Returns NULL on success, else the reason. */
+static const char *rm_attach(void)
+{
+    static char why[120];
+    rm_dpp = dispatch_create();
+    if (!rm_dpp) { snprintf(why, sizeof why, "dispatch_create failed (%s)", strerror(errno)); return why; }
+    iofunc_func_init(_RESMGR_CONNECT_NFUNCS, &rm_connect, _RESMGR_IO_NFUNCS, &rm_io);
+    rm_io.read = rm_read;                         /* no write handler: the file is read-only */
+    iofunc_attr_init(&rm_attr, S_IFNAM | 0444, NULL, NULL);
+    resmgr_attr_t ra;
+    memset(&ra, 0, sizeof ra);
+    ra.nparts_max = 1;
+    ra.msg_max_size = 2048;
+    if (resmgr_attach(rm_dpp, &ra, "/dev/nerveguard", _FTYPE_ANY, 0, &rm_connect, &rm_io, &rm_attr) == -1) {
+        snprintf(why, sizeof why, "resmgr_attach /dev/nerveguard failed (%s)", strerror(errno)); return why;
+    }
+    return NULL;
+}
+
+static void *rm_thread(void *arg)
+{
+    (void)arg;
+    dispatch_context_t *ctp = dispatch_context_alloc(rm_dpp);
+    if (!ctp) return NULL;
+    for (;;) {
+        dispatch_context_t *c = dispatch_block(ctp);
+        if (c) { ctp = c; dispatch_handler(ctp); }
+    }
+    return NULL;
+}
+
 static int cmp_d(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return (x > y) - (x < y); }
 
 /* Start a thread at a real-time priority, or refuse to run. There is no fall-back to a default
@@ -449,6 +545,13 @@ int main(int argc, char **argv)
     sock = socket(AF_INET, SOCK_DGRAM, 0);
     if (sock < 0) refuse(3, "udp socket failed (%s)", strerror(errno));
     if (bind(sock, (struct sockaddr *)&a, sizeof a) < 0) refuse(3, "udp bind failed (%s)", strerror(errno));
+
+    /* the status file: refuse rather than run without it, like every other setup step */
+    const char *rm_why = rm_attach();
+    if (rm_why) refuse(4, "%s", rm_why);
+    pthread_t tr;
+    if (pthread_create(&tr, NULL, rm_thread, NULL) != 0) refuse(4, "cannot start the /dev/nerveguard thread");
+    fprintf(stderr, "guardd: /dev/nerveguard ready (read-only status, ordinary priority)\n");
 
     pthread_t ts, ti;
     pthread_mutex_lock(&start_gate);     /* no packet is handled before the STARTUP line is out */
