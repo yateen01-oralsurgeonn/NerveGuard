@@ -8,7 +8,7 @@ docs/TIMING_STUDY.md hold all facts and numbers. Deadline: 15 Dec 2026 2:00 pm E
 Source: `docs/hackathon/JUDGE-REVIEW.md` (score 6/10; reasons and honest wordings are there). Each is sized for Sonnet in one session.
 Rule for all five: simulation only, not a medical device, no clinical claims; emulator timings labelled.
 
-- [ ] **F1. Doc wording + LICENSE (30 min).** Apply the six rewordings in JUDGE-REVIEW section 3 to README.md and docs/TIMING_STUDY.md. Add two README notes: the input chain runs at 200 (io thread) so only the watchdog covers a starved input path; "latency" is decision time, not response time. State where the 20 ms budget comes from (our own assumption). Add a LICENSE file (MIT or Apache-2.0: his choice).
+- [x] **F1. Doc wording + LICENSE (30 min).** *Done 2026-11-29 on `fable-safety`: MIT LICENSE, TIMING_STUDY "Shows" line reworded, "decision time" notes. Set the licence in GitHub About after the merge.* Apply the six rewordings in JUDGE-REVIEW section 3 to README.md and docs/TIMING_STUDY.md. Add two README notes: the input chain runs at 200 (io thread) so only the watchdog covers a starved input path; "latency" is decision time, not response time. State where the 20 ms budget comes from (our own assumption). Add a LICENSE file (MIT or Apache-2.0: his choice).
   **Done when:** searching README.md and docs/ finds none of "designed for hard-real-time use", "came near", "nothing approached", "cannot delay it", "Behaviour is the same"; LICENSE exists at the repo root.
 - [ ] **F2. Rerun the timing study on the watchdog build (1 h, mostly his machine).** `bash tools/timing-study.sh baseline 30` and `loaded 30`, then `python3 tools/analyze.py build/study/baseline build/study/loaded`. Also count watchdog expiries across all 60 runs. Replace the tables in docs/TIMING_STUDY.md and the README summary. This replaces item 1 below.
   **Done when:** TIMING_STUDY.md shows 30 + 30 runs, says the build includes the watchdog, and reports the watchdog expiry count; the README line "The timing study predates the watchdog" is removed.
@@ -50,8 +50,20 @@ Source material already exists: docs/BUILD_AND_RUN.md (steps + troubleshooting t
 Storyboard v1: `video/storyboard.png` (9 shots, 2:50). Waiting on him: his wording for shot 2, and whether "The QNX lesson" moves up after shot 4.
 Then a session writes a shot-by-shot recording guide; he records screen + own voice. No Opus/HyperFrames video build, no copyrighted music.
 
+## Rules checked 2026-11-29 (https://qnx.devpost.com/rules, all answers from that page)
+- **Licence:** any open-source licence file; it must be detectable and visible in the repo's About section. No licence is named. Chosen: MIT.
+- **QEMU:** allowed ("on any target hardware QNX supports, including QEMU"). Build/run instructions must state the QNX version, the target (hardware or QEMU) and the toolchain.
+- **Judging:** Stage 1 pass/fail on theme and QNX use. Stage 2, four equal criteria: Technological Implementation; Design ("a complete, coherent product experience not just a technical proof of concept"); Potential Impact (why a real-time OS like QNX is the right choice); Innovation & AI Creativity. Judges may judge from the text, images and video alone.
+- **Video:** under 3 minutes, public on YouTube, must show the project running on its target, no third-party trademarks or copyrighted music without permission.
+- **Evidence of QNX use:** the description must name the QNX-specific files and functions (MsgSend/MsgReceive, `_NTO_CHF_FIXED_PRIORITY`, TimerTimeout, ClockCycles, `guardsup`).
+- **Existing code:** a project started before 2 Nov must be "significantly updated" in the period, and the entry must explain how. (NerveGuard started after 2 Nov; say so.)
+- **Bonus prizes ($3,500 each, one bonus per project):** Best Codelab/Tutorial (a URL in the submission form; tutorial authored in the period, on any QNX 8.0 task) and Best Use of QNX-specific Technologies (message passing, real-time services and others). We are eligible for the second without extra work.
+- **Dates:** submissions close 15 Dec 2026 2:00 pm ET. Judging and community voting 15-29 Jan 2027. Winners around 4 Feb 2027.
+- **Eligibility:** individuals 18+; India is not excluded.
+
 ## Before submitting (checklist)
-- [ ] Add LICENSE file + set licence in GitHub About
+- [x] Add LICENSE file (MIT, 2026-11-29)
+- [ ] Set licence in GitHub About (shows only after LICENSE is on `main`)
 - [ ] Make the NerveGuard repo public (his click)
 - [ ] YouTube video public, < 3 min
 - [ ] Devpost: one category (Robotics & Medical), story, links, built-with tags

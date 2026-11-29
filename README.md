@@ -96,7 +96,7 @@ Every number here is our own assumption for a simulation. None is a clinical fig
 | nan | bad input, packet 2500 | 1.9 us | 2.9 us | 18.5 us | 96 us |
 | dropout | watchdog, 20.3 ms after packet 2499 | n/a (by design ~20 ms) | 2.9 us | 19.3 us | 174 us |
 
-Latency = packet arrival in the guest to decision made. It excludes network and sender time.
+Latency = packet arrival in the guest to decision made. This is **decision time, not response time**: it excludes the sender, the network, the guest network stack and any actuator.
 
 **Watchdog:** a 20 ms kernel timeout (`TimerTimeout`) on `MsgReceive`. It is armed while the start-up count is above 0, and on every `MsgReceive` once the output has been enabled. Before the output is enabled, silence only starts the start-up count again. Once enabled, silence (tracker unplugged, sender crashed, network stalled) latches the cut-off. The code is written so that a wake-up that is neither a packet nor a timeout does not push the watchdog back (the silence is measured from the last packet); no scenario produces such a wake-up, so this path has not been exercised on QNX. 20 ms is our own design choice; a false trip from a host stall is possible but safe-sided, and we have not yet measured the false-trip rate over many runs.
 
