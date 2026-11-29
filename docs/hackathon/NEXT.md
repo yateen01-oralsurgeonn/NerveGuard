@@ -21,6 +21,9 @@ Rule for all five: simulation only, not a medical device, no clinical claims; em
 
 After F3 to F5, rerun F2's study once so the published numbers match the final build.
 
+- [x] **S1 + V1. Status feed and live view (DEMO-SPEC section 1).** *Done 2026-11-29 on branch `v1-view` (2a4c2f6 + docs). Run on QNX: status return path works (5000 of 5000 statuses); breach -> `power: ... OFF at seq=4444 (proximity)`; kill -> `no fresh status`; `verify.sh` still 10/10 PASS. Not merged yet.* Next for the video: `tools/clip-isolation.sh` (DEMO-SPEC 4.2) or type the three commands by hand.
+- Rules (2026-11-29) make "Design" a quarter of the score, so V1 is no longer first to drop. New drop order: G1, then F4.
+
 ## 1. Last 4 loaded timing runs (optional, ~0 tokens: he runs it)
 Close Chrome/other heavy apps first (the earlier run was stopped at ~2 GB free RAM). VM must be up (`tools/boot-qemu.sh`).
 In a WSL terminal as dr_yatin:

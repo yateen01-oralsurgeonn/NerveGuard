@@ -116,6 +116,16 @@ The `safety thread priority while handling packets` line is the check that the s
 The cut-off packet (**4444**) is deterministic because the synthetic path is. The microsecond figures vary run to run on QEMU. If you see `REFUSED: cannot set ... priority`, `guardd` is not running as root in the guest; it exits with status 4 instead of running at a wrong priority.
 `./run_isolation.sh` prints two cases; in the second the `gfx` process exits with status 139 (SIGSEGV) and the cut-off still latches at packet 4444.
 
+### Live view (optional)
+In a second WSL terminal: `python3 sim/view.py`, then open `http://localhost:8765` in a browser on Windows. Leave it open and run any scenario. The page shows the nerve centreline, the 2 mm region, the tool tip (from the simulator), `guardd`'s distance and state, and POWER ON / OFF. Power is ON only while `guardd` keeps sending fresh ENABLED statuses (20 ms, host clock), so a killed guard also turns it OFF (`no fresh status`). The cut-off stops the bur's spokes; the tip keeps moving, because the guard removes power and does not stop the hand.
+
+Each run also prints three host lines (run on QNX 8.0 / QEMU, 2026-11-29):
+```
+status: 5000 received for 5000 sent; round trip (host clock, QEMU user networking): median 0.28 ms, max 3.81 ms
+power: ON at seq=50, OFF at seq=4444 (proximity)
+```
+`kill` gives `power: ON at seq=50, OFF at seq=<n> (no fresh status)`. `dropout` also gives `no fresh status`: the host notices the silence before the guard's watchdog status can arrive; the guard state line still shows `CUTOFF (watchdog)`. The round trip measures QEMU user networking and Python, not the guard; it is never compared with guest timings.
+
 ## 6. Where to look in the code
 - `qnx/guardd.c`: the QNX part. I/O thread (SCHED_FIFO 200) receives UDP and `MsgSend`s to the safety thread (SCHED_FIFO 250), which keeps the simulated output off until 50 valid in-sequence packets have arrived, then computes distance-to-nerve and latches the simulated cut-off. `ClockCycles()` timing.
 - `qnx/guardsup.c`: the supervisor. Starts `guardd`, waits for it to end for any reason and prints the final output state. It runs on the same computer as `guardd`; it is not an independent hardware circuit.
