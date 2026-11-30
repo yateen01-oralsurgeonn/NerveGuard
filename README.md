@@ -105,10 +105,11 @@ Measured on the final `guardd` (commit `833bc70`), 96 runs, about 2.25 million p
 | Fault-detection time (silence before the watchdog cut-off) | 30 dropout | all 30 cut off; min 20.3, median 20.7, **max 21.2 ms** |
 | Watchdog expiries with a healthy sender | 66 | **1** run (soak run 2) |
 | False stops in a long safe run | 6 x 300 s (1,800,000 packets sent) | **1 of 6**: a packet reached the guest more than 20 ms late and the watchdog cut off, in the safe direction. A host disturbance followed (892 packets lost, slowest decision 14.3 ms). The laptop was short of memory; the cause is not isolated. |
+| Extra batch, more free memory (added, not a replacement) | 6 x 300 s (1,800,000 packets) | **0 of 6** false stops; no packet lost; slowest decision 0.73 ms. Consistent with the memory guess, not proof of it. |
 
 Decision time = packet arrival in the guest to decision made. This is **decision time, not response time**: it excludes the sender, the network, the guest network stack and any actuator.
 
-**Watchdog:** a 20 ms kernel timeout (`TimerTimeout`) on `MsgReceive`. It is armed while the start-up count is above 0, and on every `MsgReceive` once the output has been enabled. Before the output is enabled, silence only starts the start-up count again. Once enabled, silence (tracker unplugged, sender crashed, network stalled) latches the cut-off. The code is written so that a wake-up that is neither a packet nor a timeout does not push the watchdog back (the silence is measured from the last packet); no scenario produces such a wake-up, so this path has not been exercised on QNX. 20 ms is our own design choice. A false trip from a host stall is possible but safe-sided. In the final study, one of 66 healthy runs had one: in one of six 300 s safe runs, a packet reached the guest more than 20 ms late and the watchdog cut off. That is too few runs to give a false-trip rate.
+**Watchdog:** a 20 ms kernel timeout (`TimerTimeout`) on `MsgReceive`. It is armed while the start-up count is above 0, and on every `MsgReceive` once the output has been enabled. Before the output is enabled, silence only starts the start-up count again. Once enabled, silence (tracker unplugged, sender crashed, network stalled) latches the cut-off. The code is written so that a wake-up that is neither a packet nor a timeout does not push the watchdog back (the silence is measured from the last packet); no scenario produces such a wake-up, so this path has not been exercised on QNX. 20 ms is our own design choice. A false trip from a host stall is possible but safe-sided. In the final study, one of 72 healthy runs had one: in one of twelve 300 s safe runs, a packet reached the guest more than 20 ms late and the watchdog cut off. That is too few runs to give a false-trip rate.
 
 ## Isolation demo (`./run_isolation.sh`)
 
@@ -123,7 +124,7 @@ Run on the final build (`guardd.c` `833bc70`, under `guardsup`), 2026-11-30. QNX
 
 ## Timing study
 
-[docs/TIMING_STUDY.md](docs/TIMING_STUDY.md): about 2.25 million packets over 96 runs on the final build, with and without the CPU-saturating process, including six 300 s safe runs. No packet took longer than the 20 ms target (the slowest took 14.3 ms, during a host disturbance); the cut-off decision never exceeded 8.3 us. One safe run had a false watchdog stop in the safe direction. Rare tail events over 1 ms exist, so this is behaviour on an emulator, **not** a hard-real-time guarantee.
+[docs/TIMING_STUDY.md](docs/TIMING_STUDY.md): about 2.25 million packets over 96 runs on the final build, with and without the CPU-saturating process, including six 300 s safe runs. No packet took longer than the 20 ms target (the slowest took 14.3 ms, during a host disturbance); the cut-off decision never exceeded 8.3 us. One safe run had a false watchdog stop in the safe direction; an extra batch of six 300 s safe runs with more free host memory had none. Rare tail events over 1 ms exist, so this is behaviour on an emulator, **not** a hard-real-time guarantee.
 
 ## Known limits / not built yet
 
@@ -148,7 +149,7 @@ Run on the final build (`guardd.c` `833bc70`, under `guardsup`), 2026-11-30. QNX
 
 12. It reports silence as the safety thread sees it. A silent sender, a starved io thread and a paused emulator look the same.
 13. "20 ms" is the armed timeout. Detection is 20 ms plus scheduling and timer resolution: 20.3 to 21.2 ms in 30 runs on QEMU (final study).
-14. False trips from host or emulator pauses happen. The final study had one in six 300 s safe runs (none in the 60 short healthy runs). Six runs cannot give a rate.
+14. False trips from host or emulator pauses happen. The final study had one in twelve 300 s safe runs (six in the main soak, six in an extra batch with more free memory; none in the 60 short healthy runs). The one came while the laptop was short of memory. Twelve runs cannot give a rate.
 15. One early test run (17 Nov) measured a watchdog cut-off at 120 ms, not about 20 ms. It did not repeat, and its cause is not known.
 
 **Start, end and reset**

@@ -67,6 +67,20 @@ QNX guest on QEMU, emulator timings.
 - The cause is not isolated. The Windows host was short of memory at the time (1.4 GB free just after this run, 2.7 to 3.3 GB after the later runs). A host stall that holds up the emulator is the likely cause, but no measurement proves it.
 - This is a false trip in the safe direction. The output went OFF and stayed OFF. A rate of false stops cannot be taken from 6 runs.
 
+**Extra batch: 6 more safe runs with more free memory (2026-11-30).** This batch was run after the main study to test the memory guess. It is **added to** the soak above, **not a replacement**: soak run 2 stays in the table. Same `guardd.c` (`833bc70`), `safe`, 300 s each, labels `extra-r1` to `extra-r6` in `BUILD_INFO.txt`, files in `build/study/soak-extra/`. The browser and other large programs were closed. Windows free memory, read at the start and end of every run with QEMU running: 2,333 to 2,920 MB (`soak-extra/MEMORY.txt`). For comparison, it was 1,362 MB just after soak run 2. QNX guest on QEMU, emulator timings.
+
+| | extra batch, 6 runs of 300 s |
+|---|---|
+| packets received | 1,800,000 of 1,800,000 |
+| guard false stops | **0** of 6 |
+| host false stops | **0** of 6 |
+| watchdog expiries | 0 in every run |
+| largest `max_gap` | 0 (no packet lost) |
+| decision time, all packets | p99 17.6 us, slowest 0.73 ms, none over 1 ms |
+| largest gap between sends (host) | 9.2 ms |
+
+This is consistent with the guess that the false stop in soak run 2 came from host memory pressure. It does not prove it: one false stop in six runs and none in six more is too few to show a difference. Across all 12 safe runs of 300 s (one hour, 3.6 million packets sent), there was one false stop.
+
 **Packet loss.** Apart from soak run 2, no packet was lost in any run (`sequence: gaps=0 lost=0 max_gap=0` in 95 of 96 reports). The one burst of loss (up to 49 in a row) came after the cut-off, during a host disturbance. It does not show what `GAP_LIMIT` should be; it shows that losses come in bursts when the host stalls.
 
 ## What this does and does not show
@@ -76,7 +90,7 @@ QNX guest on QEMU, emulator timings.
 - **Guest and host figures are never subtracted.** Host and guest share no clock.
 - **Not a hard real-time guarantee.** Rare tail events exist (2 packets over 1 ms under load, 11 in the soak runs). On a QEMU guest these are probably caused by the host scheduling the emulator, not by QNX, but we have not isolated the cause. A hard real-time claim needs real hardware and a worst-case analysis.
 - **The loaded column is not "faster because of load".** It is close to baseline. A plausible but untested reason: busy CPUs never go idle, so the guest avoids idle wake-up delays under virtualisation. Read the two columns as "similar", not as a ranking.
-- **The soak is short.** Six runs of 300 s (30 minutes) cannot give a false-stop rate. They show that one five-minute run in six had a false stop on this laptop under memory pressure.
+- **The soak is short.** Twelve runs of 300 s (one hour, main soak plus the extra batch) cannot give a false-stop rate. They show one false stop in twelve five-minute runs on this laptop. The one false stop came when the host was short of memory.
 
 ## Earlier studies (superseded)
 
