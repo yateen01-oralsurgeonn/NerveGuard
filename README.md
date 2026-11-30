@@ -1,6 +1,6 @@
 # NerveGuard
 
-A real-time **proximity safety monitor** on **QNX 8.0**: when a (simulated) handpiece tip comes within 2.0 mm of a (synthetic) nerve centreline, the "handpiece" is cut off and the cut-off latches. It uses QNX real-time scheduling, but it has only been run on an emulator, so nothing here is a hard-real-time result.
+A real-time **proximity safety monitor** on **QNX 8.0**: when a (simulated) handpiece tip comes within 2.0 mm of a protected structure, the "handpiece" is cut off and the cut-off latches. Two synthetic structures are built: in the **lower jaw**, the nerve canal that runs below the roots; in the **upper jaw**, the sinus floor that lies above the back teeth. The same `guardd` program protects both: it is given the structure as a shape and measures the distance to it. It uses QNX real-time scheduling, but it has only been run on an emulator, so nothing here is a hard-real-time result.
 
 > **Simulation only.** Synthetic geometry, no patient data, not a medical device, no clinical claims.
 > Timings are measured **inside a QNX 8.0 guest on QEMU**, so they are **emulator timings, not hardware timings.**
@@ -75,10 +75,13 @@ Short version, once QNX and the VM are set up (WSL2 or Ubuntu): `tools/boot-qemu
 | `badnerve` | nothing; the nerve file is the single line `1.0,2.0,nan` | `REFUSED: invalid nerve file` and `SUPERVISOR: guardd refused to start (status 2)` |
 | `noend` | 200 packets of the safe path, then stops with no end marker | `END: no end marker; run closed after 1000 ms of silence` |
 | `kill` | safe path; `guardd` gets SIGKILL about 2.5 s in | `CUTOFF (guardd exited): guardd killed by signal 9; output OFF` |
+| `sinus` | **upper jaw**: `guardd` is given the sinus floor (`sinus.csv`); the tip rises toward it from 10 mm below and ends 1.0 mm from it | `CUTOFF (proximity): latched at seq=4445, distance=2.00 mm` |
 
 `./run_isolation.sh`: a CPU-saturating "renderer" crashes mid-run, cut-off must still fire.
 
-**Status of this table.** All ten rows were run on QNX 8.0 on QEMU with the final `guardd.c` (commit `833bc70`, 2026-11-29): `tools/verify.sh` printed `10/10 PASS`. The final timing study (2026-11-30) ran `breach`, `dropout` and `safe` 96 more times on the same code; see Results. One early test run (17 Nov) measured a watchdog cut-off at 120 ms and one false trip in `safe`. The 120 ms reading did not repeat: every later watchdog cut-off we measured, including the 30 dropout runs of the final study, fired 20 to 25 ms after the last packet, and its cause is not known.
+**The upper-jaw structure.** The sinus floor is a surface, not a line. `sim.py sinus` writes a synthetic floor (a shallow bowl, 20 mm by 10 mm) as lines 0.5 mm apart, joined into one polyline, so the unchanged `guardd` measures the distance to it. Each run protects one structure: the nerve file or the sinus file.
+
+**Status of this table.** All eleven rows were run on QNX 8.0 on QEMU with the final `guardd.c` (commit `833bc70`): `tools/verify.sh` printed `10/10 PASS` on 2026-11-29 and `11/11 PASS` with `sinus` on 2026-11-30. The final timing study (2026-11-30) ran `breach`, `dropout` and `safe` 96 more times on the same code; see Results. One early test run (17 Nov) measured a watchdog cut-off at 120 ms and one false trip in `safe`. The 120 ms reading did not repeat: every later watchdog cut-off we measured, including the 30 dropout runs of the final study, fired 20 to 25 ms after the last packet, and its cause is not known.
 
 ## Constants
 
@@ -106,6 +109,8 @@ Measured on the final `guardd` (commit `833bc70`), 96 runs, about 2.25 million p
 | Watchdog expiries with a healthy sender | 66 | **1** run (soak run 2) |
 | False stops in a long safe run | 6 x 300 s (1,800,000 packets sent) | **1 of 6**: a packet reached the guest more than 20 ms late and the watchdog cut off, in the safe direction. A host disturbance followed (892 packets lost, slowest decision 14.3 ms). The laptop was short of memory; the cause is not isolated. |
 | Extra batch, more free memory (added, not a replacement) | 6 x 300 s (1,800,000 packets) | **0 of 6** false stops; no packet lost; slowest decision 0.73 ms. Consistent with the memory guess, not proof of it. |
+| Upper jaw (`sinus`), decision time at the cut-off packet | 30 runs, browser closed | all 30 cut off at packet 4445; median 4.9 us, **max 23.2 us** (861 shape points against the nerve's 200); 0 packets over 1 ms |
+| Upper jaw (`sinus`), with the live view and a browser running on the same laptop | 30 runs | 29 cut off at 4445; **1 false watchdog stop** (packet 3703, 29.3 ms silence) in a run where the host was slow throughout; 12 packets over 1 ms, slowest 9.9 ms |
 
 Decision time = packet arrival in the guest to decision made. This is **decision time, not response time**: it excludes the sender, the network, the guest network stack and any actuator.
 
@@ -149,7 +154,7 @@ Run on the final build (`guardd.c` `833bc70`, under `guardsup`), 2026-11-30. QNX
 
 12. It reports silence as the safety thread sees it. A silent sender, a starved io thread and a paused emulator look the same.
 13. "20 ms" is the armed timeout. Detection is 20 ms plus scheduling and timer resolution: 20.3 to 21.2 ms in 30 runs on QEMU (final study).
-14. False trips from host or emulator pauses happen. The final study had one in twelve 300 s safe runs (six in the main soak, six in an extra batch with more free memory; none in the 60 short healthy runs). The one came while the laptop was short of memory. Twelve runs cannot give a rate.
+14. False trips from host or emulator pauses happen. The final study had one in twelve 300 s safe runs (six in the main soak, six in an extra batch with more free memory; none in the 60 short healthy runs). The one came while the laptop was short of memory. Twelve runs cannot give a rate. A second one came in 30 `sinus` runs made with the live view and a browser running on the same laptop; 30 more `sinus` runs with the browser closed had none. Extra load on the host makes false trips more likely.
 15. One early test run (17 Nov) measured a watchdog cut-off at 120 ms, not about 20 ms. It did not repeat, and its cause is not known.
 
 **Start, end and reset**
@@ -161,10 +166,11 @@ Run on the final build (`guardd.c` `833bc70`, under `guardsup`), 2026-11-30. QNX
 **Meaning of the numbers**
 
 19. 2.0 mm, 20 ms, 50 packets and 5 lost packets are our own assumptions. `GAP_LIMIT` = 5 in particular has no measurement behind it: the one burst of loss measured (up to 49 in a row) came during a host disturbance.
-20. Distance is from the tool tip to the nerve centreline. There is no nerve radius, tool radius or tracking uncertainty in the model.
+20. Distance is from the tool tip to the nerve centreline, or to the lines that stand for the sinus floor. There is no nerve radius, tool radius or tracking uncertainty in the model.
 21. The cut-off removes handpiece power in the model. It does not stop the hand.
 22. All timings are QEMU emulator timings, not hardware.
-23. Guest timings (`ClockCycles()` in QNX) and host timings (the sender, the live view's round trip) come from different clocks. They are never added to or subtracted from each other, so there is no end-to-end figure from sensor to cut-off.
+23. **The sinus floor** is synthetic and is given to `guardd` as lines 0.5 mm apart. Between two lines, the measured distance is up to 0.016 mm larger than the distance to the floor at 2 mm, so the cut-off can come up to 0.016 mm late. The floor is a 20 by 10 mm patch only. The same 2.0 mm margin is used for the nerve and the sinus (our assumption for both). Each run protects one structure. `guardd`'s start-up line still says "nerve points" for either file.
+24. Guest timings (`ClockCycles()` in QNX) and host timings (the sender, the live view's round trip) come from different clocks. They are never added to or subtracted from each other, so there is no end-to-end figure from sensor to cut-off.
 
 **Not done yet**
 

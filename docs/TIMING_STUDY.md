@@ -83,6 +83,26 @@ This is consistent with the guess that the false stop in soak run 2 came from ho
 
 **Packet loss.** Apart from soak run 2, no packet was lost in any run (`sequence: gaps=0 lost=0 max_gap=0` in 95 of 96 reports). The one burst of loss (up to 49 in a row) came after the cut-off, during a host disturbance. It does not show what `GAP_LIMIT` should be; it shows that losses come in bursts when the host stalls.
 
+### 5. Upper jaw: the sinus floor (added 2026-11-30)
+
+Same `guardd.c` (`833bc70`); `guardd` is given `sinus.csv` (the synthetic sinus floor as lines 0.5 mm apart: 861 points, against 200 for the nerve). `tools/timing-study.sh <label> 30 sinus`: the tip rises from 10 mm below the floor and ends 1.0 mm from it, 5 s, 5,000 packets at 1 kHz. Two batches. Neither replaces the other. QNX guest on QEMU, emulator timings.
+
+| | `sinus`, 30 runs, browser closed | `sinus`, 30 runs, live view + browser running |
+|---|---|---|
+| Windows free memory | 2,117 MB before, 2,113 MB after | not recorded |
+| cut-off | proximity at packet 4445, 2.00 mm, in all 30 | proximity at 4445 in 29; **watchdog in 1** (run 21) |
+| **at the cut-off packet** | median 4.9 us, **max 23.2 us** | median 6.8 us, max 37.8 us |
+| all packets: p50 / p99 / max | 4.9 us / 23.1 us / 0.28 ms | 6.2 us / 55.3 us / 9.9 ms |
+| packets over 1 ms | 0 | 12 (0.008 %) |
+| packets over 20 ms | **0** | **0** |
+| watchdog expiries | 0 | 1 run |
+| packets lost | 0 | 0 |
+| largest gap between sends (host) | 2.3 ms | 19.2 ms |
+
+- **Decision time is about twice the nerve's** (median 4.9 us against 2.1 to 2.5 us), because the shape has about four times as many segments. It is still microseconds.
+- **The false stop in run 21 of the second batch.** `guardd` cut off at packet 3703 after 29.3 ms of silence. No packet was lost: packet 3704 reached the guest late. The whole run was slow: mean decision 19.7 us (4.9 us normally), host round trip median 0.59 ms (0.22 ms normally). The live view server and a browser page redrawing it 50 times a second were running on the same laptop. In the first batch, with both closed, there was no false stop. Extra host load makes false trips more likely; 30 runs cannot give a rate.
+- The cut-off is at 4445, not 4444 as for the nerve, because the sinus path starts from a different height and the float rounding falls one packet later. It is the same in every run.
+
 ## What this does and does not show
 
 - **Shows:** across about 2.25 million packets in 96 runs, every cut-off that should come came where it should (60 proximity, 30 watchdog). The cut-off decision never took more than 8.3 us. No packet took more than 20 ms; the slowest took 14.3 ms, during the host disturbance in soak run 2. The watchdog fired 20.3 to 21.2 ms after the last packet. Of 66 runs with a healthy sender, 65 had no watchdog expiry and one (soak run 2) had a false stop in the safe direction. The 20 ms budget is our own assumption, not a clinical or standards figure.
