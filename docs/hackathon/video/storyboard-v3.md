@@ -31,7 +31,7 @@ Simulation only. Synthetic data. Not a medical device. QEMU emulator timings.
 | Title (YouTube) | NerveGuard: one QNX flag, 20 ms vs 2 seconds |
 | Thumbnail | Live view frame with the red POWER OFF banner + "20 ms vs 2 s" in large type. No face. |
 | Voice | His own live voice, recorded line by line. Face on camera once (shot 3). |
-| Words | About 430, at about 155 per minute = about 2:46, plus a 3 s end-card hold |
+| Words | 422, at about 155 per minute = about 2:43, plus a 3 s end-card hold = about 2:46 |
 
 ## The storyboard
 
@@ -135,6 +135,6 @@ Note for take G: the live view shows power OFF within the host's 20 ms rule in *
 | One CTA, by goal | PASS: end card with the repo only |
 | Every claim sourced | PASS: source column; v2 wording errors fixed (table at top); clinical sentence in shot 3 needs his confirmation |
 | House rules | PASS: no registration number, no clinic, no patients, no AI face, own voice, no MusicGen, no "zero false stops" |
-| Under 3:00 | About 430 words, about 2:46 + 3 s hold; must be checked after the voice takes |
+| Under 3:00 | 422 words, about 2:43 + 3 s hold; must be checked after the voice takes |
 
 **Open for him:** the shot-3 wording about the nerve.
