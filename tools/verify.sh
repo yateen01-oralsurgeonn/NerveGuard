@@ -2,7 +2,7 @@
 # Run every run.sh scenario and compare what the guest printed with docs/hackathon/expected/<scenario>.txt.
 # Prints one PASS/FAIL line per scenario. Exit status 0 only if every scenario passes.
 #
-# Usage: tools/verify.sh                 all scenarios (about 3 minutes)
+# Usage: tools/verify.sh                 all scenarios (about 3.5 minutes)
 #        tools/verify.sh gap frozen      only these
 #        tools/verify.sh --check-only    do not run anything; compare the outputs already in build/out/
 #
@@ -21,7 +21,7 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 EXP="$HERE/docs/hackathon/expected"
 OUT="${OUT_DIR:-$HERE/build/out}"
 LOG="$HERE/build/verify"
-ALL="breach safe nan dropout gap frozen idle badnerve noend kill"
+ALL="breach safe nan dropout gap frozen idle badnerve noend kill sinus"
 
 CHECK_ONLY=0
 LIST=""

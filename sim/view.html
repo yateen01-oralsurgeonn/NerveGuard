@@ -37,7 +37,7 @@
     <div class="tile"><div class="k">guard state</div><div class="v" id="gstate">no status yet</div></div>
     <div class="tile"><div class="k">packet</div><div class="v" id="seq">&ndash;</div></div>
   </div>
-  <canvas id="c" width="1600" height="1120" aria-label="Side view: nerve centreline, 2 mm region and the tool tip"></canvas>
+  <canvas id="c" width="1600" height="1120" aria-label="Side view: the protected structure (nerve or sinus floor), 2 mm region and the tool tip"></canvas>
   <div id="note"></div>
   <footer>
     <strong>Simulation only. QEMU emulator timings. Drawing is not to clinical scale.</strong><br>
@@ -51,12 +51,14 @@ const cv = document.getElementById("c"), ctx = cv.getContext("2d");
 const $ = (id) => document.getElementById(id);
 let geo = null, st = null, angle = 0, lastT = performance.now();
 
-// Side view (x across, z up), 20 mm wide and 14 mm tall around the point the tool approaches:
-// 3 mm below the centreline to 11 mm above it, so the tip is in view from its start 10 mm above.
-const VIEW_W = 20, VIEW_H = 14, BELOW = 3;
+// Side view (x across, z up), 20 mm wide and 14 mm tall around the point the tool approaches.
+// Lower jaw (nerve): 3 mm below the centreline to 11 mm above it; the tip comes down from 10 mm above.
+// Upper jaw (sinus): 11 mm below the floor to 3 mm above it; the tip comes up from 10 mm below.
+const VIEW_W = 20, VIEW_H = 14;
+const isSinus = () => !!(st && st.structure === "sinus");
 function toPx(x, z) {
-  const m = geo.mid, s = cv.width / VIEW_W;
-  return [(x - (m[0] - VIEW_W / 2)) * s, cv.height - (z - (m[2] - BELOW)) * s];
+  const m = isSinus() ? geo.sinus_low : geo.mid, below = isSinus() ? VIEW_H - 3 : 3, s = cv.width / VIEW_W;
+  return [(x - (m[0] - VIEW_W / 2)) * s, cv.height - (z - (m[2] - below)) * s];
 }
 
 function drawScene() {
@@ -67,8 +69,14 @@ function drawScene() {
   ctx.strokeStyle = "rgba(139,148,158,0.10)"; ctx.lineWidth = 1;
   for (let k = 0; k <= VIEW_W; k++) { ctx.beginPath(); ctx.moveTo(k * s, 0); ctx.lineTo(k * s, H); ctx.stroke(); }
   for (let k = 0; k <= VIEW_H; k++) { ctx.beginPath(); ctx.moveTo(0, H - k * s); ctx.lineTo(W, H - k * s); ctx.stroke(); }
-  // 2 mm region either side of the centreline (offset along the normal in the side view)
-  const p = geo.nerve.map((q) => toPx(q[0], q[2]));
+  const sinus = isSinus();
+  const p = (sinus ? geo.sinus : geo.nerve).map((q) => toPx(q[0], q[2]));
+  if (sinus) {                                             // the sinus (air) above its floor
+    ctx.fillStyle = "rgba(88,166,255,0.13)";
+    ctx.beginPath(); ctx.moveTo(p[0][0], 0); p.forEach((q) => ctx.lineTo(q[0], q[1]));
+    ctx.lineTo(p[p.length - 1][0], 0); ctx.closePath(); ctx.fill();
+  }
+  // 2 mm region either side of the line (offset along the normal in the side view)
   const band = geo.threshold_mm * s;
   const up = [], dn = [];
   for (let i = 0; i < p.length; i++) {
@@ -82,11 +90,22 @@ function drawScene() {
   // centreline
   ctx.strokeStyle = "#e3b341"; ctx.lineWidth = 6; ctx.lineCap = "round";
   ctx.beginPath(); p.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.stroke();
-  const left = p.find((q) => q[0] >= 24) || p[0];          // first centreline point inside the picture
+  const left = p.find((q) => q[0] >= 24) || p[0];          // first line point inside the picture
   ctx.fillStyle = "#e3b341"; ctx.font = "600 30px system-ui, sans-serif";
-  ctx.fillText("nerve centreline (synthetic)", 24, left[1] + 40);
-  ctx.fillStyle = "rgba(227,179,65,0.85)"; ctx.font = "26px system-ui, sans-serif";
-  ctx.fillText("2 mm region", 24, left[1] - band - 14);
+  if (sinus) {
+    ctx.fillText("sinus floor (synthetic)", 24, left[1] - 14);
+    ctx.fillStyle = "rgba(227,179,65,0.85)"; ctx.font = "26px system-ui, sans-serif";
+    ctx.fillText("2 mm region", 24, left[1] + band + 34);
+    ctx.fillStyle = "#58a6ff"; ctx.font = "600 28px system-ui, sans-serif";
+    ctx.textAlign = "center"; ctx.fillText("maxillary sinus (air)", W / 2, 60); ctx.textAlign = "left";
+  } else {
+    ctx.fillText("nerve centreline (synthetic)", 24, left[1] + 40);
+    ctx.fillStyle = "rgba(227,179,65,0.85)"; ctx.font = "26px system-ui, sans-serif";
+    ctx.fillText("2 mm region", 24, left[1] - band - 14);
+  }
+  // which jaw
+  ctx.fillStyle = "#e6edf3"; ctx.font = "700 30px system-ui, sans-serif";
+  ctx.fillText(sinus ? "UPPER JAW: sinus floor above the roots" : "LOWER JAW: nerve below the roots", 24, H - 24);
   // scale bar: 2 mm
   ctx.strokeStyle = "#8b949e"; ctx.lineWidth = 4;
   ctx.beginPath(); ctx.moveTo(W - 24 - 2 * s, 40); ctx.lineTo(W - 24, 40); ctx.stroke();
@@ -96,7 +115,8 @@ function drawScene() {
     const [tx, tz] = toPx(st.x, st.z), r = 0.9 * s;
     const color = st.power ? "#2ea043" : (st.off_seq ? "#8b949e" : "#6e7681");
     ctx.fillStyle = "#c9d1d9";
-    ctx.fillRect(tx - 0.35 * s, tz - 9 * s, 0.7 * s, 9 * s - r);
+    if (sinus) ctx.fillRect(tx - 0.35 * s, tz + r, 0.7 * s, 9 * s - r);   // tool comes from below
+    else ctx.fillRect(tx - 0.35 * s, tz - 9 * s, 0.7 * s, 9 * s - r);
     ctx.fillStyle = color; ctx.beginPath(); ctx.arc(tx, tz, r, 0, 2 * Math.PI); ctx.fill();
     ctx.strokeStyle = "#0e1116"; ctx.lineWidth = 7;
     for (let k = 0; k < 4; k++) {

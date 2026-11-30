@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
 """NerveGuard host-side simulator (Linux). SYNTHETIC geometry only.
 
-Writes a synthetic nerve centreline (nerve.csv, mm) and streams a simulated
-drill-tip path to guardd over UDP at a fixed rate.
+Writes a synthetic structure for guardd (mm) and streams a simulated drill-tip path to guardd
+over UDP at a fixed rate. Two structures:
+  lower jaw: a nerve centreline below the roots (nerve.csv)
+  upper jaw: a sinus floor above the back teeth (sinus.csv), a surface given to guardd as a grid of
+             lines 0.5 mm apart. guardd is the same program for both: it measures the distance to
+             whatever polyline it is given.
 
   sim.py nerve  <out.csv>
-  sim.py stream <host> <port> <breach|safe|nan|dropout|idle|gap|frozen> [--hz 1000] [--seconds 5] [--no-end]
+  sim.py sinus  <out.csv>
+  sim.py stream <host> <port> <breach|safe|nan|dropout|idle|gap|frozen|sinus> [--hz 1000] [--seconds 5] [--no-end]
+  (sinus   = upper jaw: the tip rises toward the sinus floor from 10 mm below and ends 1.0 mm from it;
+             guardd must be started with sinus.csv)
   (nan     = the safe path with one corrupted, non-finite reading half-way: guardd must trip)
   (dropout = the safe path, but the sender goes silent for 200 ms half-way: the watchdog must trip)
   (idle    = sends no position at all for --seconds, then the end marker: the output must never come on)
@@ -24,8 +31,10 @@ import math, socket, statistics, struct, sys, time
 PKT = struct.Struct("<Ifff")          # seq, x, y, z   (must match guardd.c)
 END_SEQ = 0xFFFFFFFF
 STATUS = struct.Struct("<IBBHf")      # guardd -> sender: seq, state, reason, 0, distance (guardd.c status_t)
-RELAY = struct.Struct("<IfffBBBBfII") # sender -> view: seq sent, x, y, z, guard state, guard reason,
-                                      # power, power reason, guard distance, guard seq, power-off seq
+RELAY = struct.Struct("<IfffBBBBfIIB") # sender -> view: seq sent, x, y, z, guard state, guard reason,
+                                       # power, power reason, guard distance, guard seq, power-off seq,
+                                       # structure (STRUCTURES)
+STRUCTURES = {0: "nerve", 1: "sinus"}
 VIEW_ADDR = ("127.0.0.1", 5006)
 FRESH_MS = 20.0                       # power stays ON only while an ENABLED status is this fresh (host clock; our own assumption)
 NO_STATUS = 255                       # guard state before the first status
@@ -84,9 +93,41 @@ def nerve_points(n=200):
         pts.append((x, y, z))
     return pts
 
+# Synthetic sinus floor: a shallow bowl, lowest at SINUS_LOW, rising 0.02 mm/mm^2 along x and
+# 0.04 mm/mm^2 along y. A patch 20 mm (x) by 10 mm (y), sampled every 0.5 mm.
+SINUS_LOW = (20.0, 0.0, 10.0)
+SINUS_STEP = 0.5
+
+def sinus_z(x, y):
+    return SINUS_LOW[2] + 0.02 * (x - SINUS_LOW[0]) ** 2 + 0.04 * (y - SINUS_LOW[1]) ** 2
+
+def sinus_points():
+    """The floor as ONE polyline that guardd can load unchanged: lines along x at y = -5.0, -4.5 ...
+    5.0, joined end to end (each joining segment runs along the patch edge, on the floor). A point
+    between two lines is measured to the nearer line, which overstates its distance to the floor by
+    at most sqrt(d^2 + 0.25^2) - d: 0.016 mm at d = 2 mm."""
+    xs = [SINUS_LOW[0] - 10.0 + SINUS_STEP * i for i in range(41)]
+    pts = []
+    for j in range(21):
+        y = SINUS_LOW[1] - 5.0 + SINUS_STEP * j
+        row = xs if j % 2 == 0 else xs[::-1]
+        pts.extend((x, y, sinus_z(x, y)) for x in row)
+    return pts
+
+def sinus_section():
+    """The floor in the side view (y = 0), for the live view."""
+    return [(x, 0.0, sinus_z(x, 0.0)) for x in [SINUS_LOW[0] - 10.0 + 0.25 * i for i in range(81)]]
+
 def tool_path(mode, steps):
-    """Tip descends toward the canal mid-point from 10 mm above.
-    breach: ends 1.0 mm from the centreline.  safe: stops 4.0 mm away."""
+    """nerve: tip descends toward the canal mid-point from 10 mm above.
+    breach: ends 1.0 mm from the centreline.  safe: stops 4.0 mm away.
+    sinus: tip rises toward the lowest point of the sinus floor from 10 mm below, ends 1.0 mm from it."""
+    if mode == "sinus":
+        for i in range(steps):
+            t = i / (steps - 1)
+            gap = 10.0 + (1.0 - 10.0) * t
+            yield (SINUS_LOW[0], SINUS_LOW[1], SINUS_LOW[2] - gap)
+        return
     mid = nerve_points()[100]
     stop = 1.0 if mode == "breach" else 4.0
     start = 10.0
@@ -96,9 +137,9 @@ def tool_path(mode, steps):
         yield (mid[0], mid[1], mid[2] + gap)
 
 def main():
-    if len(sys.argv) >= 3 and sys.argv[1] == "nerve":
+    if len(sys.argv) >= 3 and sys.argv[1] in ("nerve", "sinus"):
         with open(sys.argv[2], "w") as f:
-            for p in nerve_points():
+            for p in (nerve_points() if sys.argv[1] == "nerve" else sinus_points()):
                 f.write("%.3f,%.3f,%.3f\n" % p)
         print("wrote", sys.argv[2])
         return
@@ -109,6 +150,7 @@ def main():
         steps = int(hz * secs)
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         relay = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)   # own socket: a closed view port must not disturb s
+        structure = 1 if mode == "sinus" else 0
         pw = Power()
         sent_at = {}                             # seq -> host send time, for the round trip
         checking = [True]                        # the freshness rule runs until the sender stops
@@ -129,7 +171,7 @@ def main():
         def tell_view(seq, x, y, z):
             try:
                 relay.sendto(RELAY.pack(seq, x, y, z, pw.g_state, pw.g_reason, pw.on, pw.reason,
-                                        pw.g_dist, pw.g_seq, pw.off_seq or 0), VIEW_ADDR)
+                                        pw.g_dist, pw.g_seq, pw.off_seq or 0, structure), VIEW_ADDR)
             except OSError:
                 pass
 

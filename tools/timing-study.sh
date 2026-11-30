@@ -19,10 +19,12 @@ ssh_g() { ssh -p 2222 $OPT $G "$@"; }
 source "${QNX_ROOT:-$HOME/qnx/qnx800}/qnxsdp-env.sh" >/dev/null 2>&1
 OUT="$HERE/build/study/$LABEL"; mkdir -p "$OUT" "$HERE/build"
 python3 "$HERE/sim/sim.py" nerve "$HERE/build/nerve.csv" >/dev/null
+SHAPE=nerve.csv                                   # scenario sinus: guardd gets the sinus floor instead
+if [ "$SCEN" = sinus ]; then python3 "$HERE/sim/sim.py" sinus "$HERE/build/sinus.csv" >/dev/null; SHAPE=sinus.csv; fi
 qcc -Vgcc_ntox86_64 -Wall -O2 -o "$HERE/build/guardd" "$HERE/qnx/guardd.c" -lm -lsocket
 qcc -Vgcc_ntox86_64 -Wall -O2 -o "$HERE/build/gfx" "$HERE/qnx/gfx.c" -lm
 ssh_g "sudo slay -f guardd 2>/dev/null; sudo slay -f gfx 2>/dev/null; sleep 1; true"   # a running gfx blocks the copy
-scp -P 2222 $OPT "$HERE/build/guardd" "$HERE/build/gfx" "$HERE/build/nerve.csv" $G:/data/home/qnxuser/ >/dev/null
+scp -P 2222 $OPT "$HERE/build/guardd" "$HERE/build/gfx" "$HERE/build/$SHAPE" $G:/data/home/qnxuser/ >/dev/null
 ssh_g "chmod +x ~/guardd ~/gfx"
 {
     echo "== $LABEL: $RUNS x $SCEN, $SECS s each, started $(date '+%Y-%m-%d %H:%M:%S')"
@@ -35,7 +37,7 @@ ssh_g "chmod +x ~/guardd ~/gfx"
     echo
 } >> "$HERE/build/study/BUILD_INFO.txt"
 for i in $(seq -w 1 "$RUNS"); do
-    ssh_g "sudo slay -f guardd 2>/dev/null; sudo slay -f gfx 2>/dev/null; cd ~; sudo rm -f latency.csv run.out run.err; (sudo ./guardd nerve.csv latency.csv > run.out 2> run.err &)"
+    ssh_g "sudo slay -f guardd 2>/dev/null; sudo slay -f gfx 2>/dev/null; cd ~; sudo rm -f latency.csv run.out run.err; (sudo ./guardd $SHAPE latency.csv > run.out 2> run.err &)"
     sleep 2
     [ "$LABEL" = "loaded" ] && { ssh_g "cd ~; (./gfx 0 4 > gfx.log 2>&1 &)"; sleep 1; }
     python3 "$HERE/sim/sim.py" stream 127.0.0.1 5005 "$SCEN" --hz 1000 --seconds "$SECS" > "$OUT/run_$i.host" 2>&1 || true

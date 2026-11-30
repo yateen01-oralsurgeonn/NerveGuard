@@ -11,7 +11,7 @@ delay the 1 kHz sender.
   GET /          the page (sim/view.html)
   GET /events    server-sent events: the latest state, 50 times a second
   GET /state     the latest state once, as JSON (for checks: curl -s localhost:8765/state)
-  GET /geometry  the synthetic nerve centreline and the threshold, as JSON
+  GET /geometry  the synthetic nerve centreline, the sinus floor (side-view section) and the threshold, as JSON
 
 Where each value comes from: the tip position is the simulator's; guard state, reason and distance
 are guardd's (from its status datagrams); power is sim.py's host-side rule (DEMO-SPEC 1.3).
@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from sim import RELAY, REASONS, NO_STATUS, nerve_points   # one source for the formats and the geometry
+from sim import RELAY, REASONS, NO_STATUS, STRUCTURES, nerve_points, sinus_section, SINUS_LOW   # one source for the formats and the geometry
 
 RELAY_ADDR = ("127.0.0.1", 5006)
 STATES = {0: "STARTUP", 1: "ENABLED", 2: "CUTOFF", NO_STATUS: "no status yet"}
@@ -31,7 +31,7 @@ THRESHOLD_MM = 2.0                        # display only; the decision is guardd
 lock = threading.Lock()
 latest = {"seq": 0, "x": None, "y": None, "z": None, "guard_state": STATES[NO_STATUS], "guard_reason": "none",
           "power": 0, "reason": REASONS[7], "dist": None, "guard_seq": 0, "off_seq": None,
-          "age_s": None, "runs": 0}
+          "age_s": None, "runs": 0, "structure": STRUCTURES[0]}
 last_rx = [0.0]
 
 
@@ -43,13 +43,14 @@ def receiver():
         data = u.recv(256)
         if len(data) != RELAY.size:
             continue
-        seq, x, y, z, gs, gr, pw, pr, dist, gseq, off = RELAY.unpack(data)
+        seq, x, y, z, gs, gr, pw, pr, dist, gseq, off, struct_id = RELAY.unpack(data)
         with lock:
             if seq == 0:
                 latest["runs"] += 1
             latest.update(seq=seq, x=x, y=y, z=z, guard_state=STATES.get(gs, str(gs)),
                           guard_reason=REASONS.get(gr, str(gr)), power=pw, reason=REASONS.get(pr, str(pr)),
-                          dist=None if dist != dist else round(dist, 3), guard_seq=gseq, off_seq=off or None)
+                          dist=None if dist != dist else round(dist, 3), guard_seq=gseq, off_seq=off or None,
+                          structure=STRUCTURES.get(struct_id, str(struct_id)))
             last_rx[0] = time.monotonic()
 
 
@@ -81,7 +82,9 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/geometry":
             pts = nerve_points()
             g = {"nerve": [[round(p[0], 3), round(p[1], 3), round(p[2], 3)] for p in pts],
-                 "mid": list(pts[100]), "threshold_mm": THRESHOLD_MM}
+                 "mid": list(pts[100]), "threshold_mm": THRESHOLD_MM,
+                 "sinus": [[round(p[0], 3), round(p[1], 3), round(p[2], 3)] for p in sinus_section()],
+                 "sinus_low": list(SINUS_LOW)}
             self.send_body(json.dumps(g).encode(), "application/json")
         elif self.path == "/events":
             self.send_response(200)

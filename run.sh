@@ -1,6 +1,7 @@
 #!/bin/bash
 # Build guardd + guardsup for QNX 8.0 (x86_64), copy to the QEMU guest, run a scenario, fetch the log.
-# Usage: ./run.sh [breach|safe|nan|dropout|gap|frozen|idle|badnerve|noend|kill]
+# Usage: ./run.sh [breach|safe|nan|dropout|gap|frozen|idle|badnerve|noend|kill|sinus]
+#   sinus = upper jaw: guardd is given the synthetic sinus floor (sinus.csv) instead of the nerve.
 # Run as the normal user (the QNX licence is per-user), inside WSL.
 # Needs: QNX SDP at ~/qnx/qnx800, VM up with SSH on :2222 (key ~/.ssh/qnx_vm) and UDP 5005 forwarded.
 # Simulation only: synthetic geometry, no patient data, not a medical device. Emulator (QEMU) timings.
@@ -8,8 +9,8 @@
 set -e
 MODE=${1:-breach}
 case "$MODE" in
-    breach|safe|nan|dropout|gap|frozen|idle|badnerve|noend|kill) ;;
-    *) echo "usage: ./run.sh [breach|safe|nan|dropout|gap|frozen|idle|badnerve|noend|kill]" >&2; exit 64 ;;
+    breach|safe|nan|dropout|gap|frozen|idle|badnerve|noend|kill|sinus) ;;
+    *) echo "usage: ./run.sh [breach|safe|nan|dropout|gap|frozen|idle|badnerve|noend|kill|sinus]" >&2; exit 64 ;;
 esac
 HERE="$(cd "$(dirname "$0")" && pwd)"
 KEY=$HOME/.ssh/qnx_vm
@@ -24,6 +25,10 @@ NERVE=nerve.csv
 if [ "$MODE" = badnerve ]; then          # a nerve file guardd must refuse: one point, and it is not finite
     printf '1.0,2.0,nan\n' > "$HERE/build/badnerve.csv"
     NERVE=badnerve.csv
+fi
+if [ "$MODE" = sinus ]; then             # upper jaw: the same guardd, given the sinus floor
+    python3 "$HERE/sim/sim.py" sinus "$HERE/build/sinus.csv"
+    NERVE=sinus.csv
 fi
 qcc -Vgcc_ntox86_64 -Wall -O2 -o "$HERE/build/guardd" "$HERE/qnx/guardd.c" -lm -lsocket
 qcc -Vgcc_ntox86_64 -Wall -O2 -o "$HERE/build/guardsup" "$HERE/qnx/guardsup.c"
