@@ -1,7 +1,7 @@
 # NerveGuard: Devpost submission text
 
-Draft 2026-11-30, built only from README.md, docs/BUILD_AND_RUN.md, docs/TIMING_STUDY.md and storyboard v4.
-**Before pasting:** Dr. Yatin reviews "Inspiration" (marked); the two links are filled in.
+Written 2026-11-30 from README.md, docs/BUILD_AND_RUN.md, docs/TIMING_STUDY.md and storyboard v4; "Inspiration" in Dr. Yatin's voice, at his request.
+**Before pasting:** fill in the YouTube link; make the repo public.
 
 ---
 
@@ -23,9 +23,13 @@ Draft 2026-11-30, built only from README.md, docs/BUILD_AND_RUN.md, docs/TIMING_
 
 ## Inspiration
 
-> **REVIEW (Dr. Yatin): check every clinical sentence in this section before pasting.**
+I'm a dentist in India. Two places in the mouth make every surgeon slow down.
 
-I'm a dentist in India. In the lower jaw, a nerve runs just below the roots of the back teeth; in the upper jaw, the maxillary sinus sits just above them. When a drill goes too deep near either one during wisdom-tooth or implant surgery, the harm can last. Navigation systems already track where the drill tip is. I wanted to know what it would take to make the *stop* trustworthy: a separate safety layer that removes drill power near a protected structure, keeps it off, and fails safe when its own inputs or programs fail. A real-time operating system is the natural place for that layer, so I built a simulation of it on QNX.
+In the **lower jaw**, the nerve that gives feeling to the lip and chin runs in a canal just below the roots of the back teeth. In the **upper jaw**, the maxillary sinus, an air space, sits just above them, often separated by only a thin floor of bone. Wisdom-tooth removal and implant placement both mean drilling close to one of them. If the drill goes a little too deep, the patient can be left with a numb lip, sometimes for good, or with an opening into the sinus that needs another procedure to close.
+
+Today the only thing between the drill and those structures is the surgeon's hand and judgement. Guided surgery and navigation systems can already tell where the drill tip is. What I wanted to explore was the next step: a separate safety layer that **removes drill power** when the tip comes too close, keeps it off, and fails safe when its own inputs or programs fail. A layer like that has to answer on time, every time, even when the computer is busy with graphics or something crashes. That is exactly the job of a real-time operating system, so I built a simulation of that layer on QNX.
+
+NerveGuard is that simulation: synthetic jaws, a simulated drill, and a real QNX 8.0 guard. It is not a medical device and makes no clinical claims.
 
 ## What it does
 

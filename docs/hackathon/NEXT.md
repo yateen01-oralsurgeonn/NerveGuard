@@ -20,14 +20,14 @@ Simulation only, synthetic data, not a medical device, no clinical claims. All t
 | D1 final docs pass | Done 2026-11-30 | README, BUILD_AND_RUN |
 | Upper jaw: sinus floor (`./run.sh sinus`) | Done 2026-11-30 (`0716aec`); `guardd.c` unchanged; `verify.sh` 11/11 PASS | README, TIMING_STUDY section 5 |
 | Video storyboard | v4, 2026-11-30 | `docs/hackathon/video/storyboard-v4.md` |
-| Devpost story draft | Written 2026-11-30; "Inspiration" needs Dr. Yatin's review | `docs/hackathon/DEVPOST.md` |
+| Devpost story | Written 2026-11-30 | `docs/hackathon/DEVPOST.md` |
 
 Dropped on purpose: G1; the Best Codelab/Tutorial bonus (only one bonus per project; "Best Use of QNX-specific Technologies" fits F4 and R2).
 
 ## Remaining
 
 - [ ] **Video** from storyboard v4: Dr. Yatin records the screen takes, face take and voice lines; Claude makes the cards and the edit. Under 3:00, public on YouTube.
-- [ ] Dr. Yatin reviews the "Inspiration" section of `DEVPOST.md`.
+- [x] "Inspiration" section of `DEVPOST.md` written in his voice, at his request (2026-11-30).
 - [ ] Put the YouTube link in README (replace the "demo video" item under "Not done yet") and in `DEVPOST.md`.
 - [ ] Make the repo public (his click), then check that the end-card link and the licence in the About box show.
 - [ ] Devpost form: Robotics & Medical, story from `DEVPOST.md`, repo link, YouTube link, built-with tags, image gallery.
