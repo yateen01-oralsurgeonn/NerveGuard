@@ -78,7 +78,7 @@ Short version, once QNX and the VM are set up (WSL2 or Ubuntu): `tools/boot-qemu
 
 `./run_isolation.sh`: a CPU-saturating "renderer" crashes mid-run, cut-off must still fire.
 
-**Status of this table (2026-11-29).** All ten rows were run on QNX 8.0 on QEMU with the current code: `tools/verify.sh` printed `10/10 PASS`. In three further runs of `dropout` and `safe` the watchdog fired 20 to 25 ms after the last packet and `safe` had no false trip. One earlier test run (17 Nov) measured a watchdog cut-off at 120 ms and one false trip in `safe`; neither repeated, and the cause is not known.
+**Status of this table.** All ten rows were run on QNX 8.0 on QEMU with the final `guardd.c` (commit `833bc70`, 2026-11-29): `tools/verify.sh` printed `10/10 PASS`. The final timing study (2026-11-30) ran `breach`, `dropout` and `safe` 96 more times on the same code; see Results. One early test run (17 Nov) measured a watchdog cut-off at 120 ms and one false trip in `safe`. The 120 ms reading did not repeat: every later watchdog cut-off we measured, including the 30 dropout runs of the final study, fired 20 to 25 ms after the last packet, and its cause is not known.
 
 ## Constants
 
@@ -112,14 +112,14 @@ Decision time = packet arrival in the guest to decision made. This is **decision
 
 ## Isolation demo (`./run_isolation.sh`)
 
-`qnx/gfx.c` stands in for the AR renderer: 4 threads pin all 4 guest CPUs at ordinary priority, then it **crashes with a null-pointer write (SIGSEGV)** 2 s into the 5 s procedure. `guardd` is a separate process with its own address space, so the crash cannot corrupt it (memory protection, which any protected-memory OS gives). The QNX-specific part is timing: the safety thread is `SCHED_FIFO` 250 on a fixed-priority channel, so the renderer, which runs at ordinary priority, does not get a CPU ahead of it. The table shows what that measured on QEMU; the figures under load are somewhat higher, not identical.
+`qnx/gfx.c` stands in for the AR renderer: 4 threads pin all 4 guest CPUs at ordinary priority, then it **crashes with a null-pointer write (SIGSEGV)** 2 s into the 5 s procedure. `guardd` is a separate process with its own address space, so the crash cannot corrupt it (memory protection, which any protected-memory OS gives). The QNX-specific part is timing: the safety thread is `SCHED_FIFO` 250 on a fixed-priority channel, so the renderer, which runs at ordinary priority, does not get a CPU ahead of it. The table shows one run of each case on QEMU; the figures move from run to run, so read them as "similar", not as a ranking.
 
-Both rows were measured before the supervisor and the start-up state were added. On 2026-11-29 `run_isolation.sh` was run again with the current `guardd` under `guardsup`: both cases latched at seq 4444, the crashing `gfx` exited with SIGSEGV (139), and the supervisor ended with output OFF.
+Run on the final build (`guardd.c` `833bc70`, under `guardsup`), 2026-11-30. QNX guest on QEMU, emulator timings. In both cases the supervisor ended with `guardd exited normally (status 0); output OFF`.
 
-| case | gfx process | cut-off | decision latency | mean | p99 | max |
+| case | gfx process | cut-off | decision latency at cut-off | mean | p99 | max |
 |---|---|---|---|---|---|---|
-| baseline | none | packet 4444 | 1.9 us | 2.9 us | 17.5 us | 118 us |
-| loaded + crash | all CPUs busy, SIGSEGV at 2 s (exit 139) | packet 4444 | 2.2 us | 3.3 us | 26.8 us | 215 us |
+| baseline | none | packet 4444 | 2.5 us | 3.0 us | 13.7 us | 153 us |
+| loaded + crash | all CPUs busy, SIGSEGV at 2 s (exit 139) | packet 4444 | 2.1 us | 3.1 us | 18.9 us | 59 us |
 
 ## Timing study
 
@@ -131,7 +131,7 @@ Both rows were measured before the supervisor and the start-up state were added.
 
 1. `guardsup` runs on the same computer, the same kernel, the same clock and the same power as `guardd`. It is **not an independent hardware circuit**. A kernel fault, a frozen VM or a paused QEMU stops both at once, and nothing is printed. Real equipment would need a separate hardware path; this project does not have one and does not claim one.
 2. There is no physical output. `enable` and `permit` are a flag and a process state, and "output OFF" is a printed line. "The supervisor owns the output" describes the model, not a wire.
-3. A **hung** `guardd` is not detected. If the safety thread stops running while ENABLED but the process stays alive, `enable` stays ON and `guardsup` sees a live child. There is no heartbeat.
+3. A **hung** `guardd` is not detected inside QNX. If the safety thread stops running while ENABLED but the process stays alive, `enable` stays ON and `guardsup` sees a live child. There is no heartbeat. (The optional host live view turns its POWER display OFF when fresh statuses stop, but that is a display on the host, not part of the guard.)
 4. Nobody watches `guardsup`. If it is killed, `guardd` runs on unsupervised and no line says so.
 5. The time from `guardd` dying to the supervisor line is not measured.
 
@@ -149,19 +149,21 @@ Both rows were measured before the supervisor and the start-up state were added.
 12. It reports silence as the safety thread sees it. A silent sender, a starved io thread and a paused emulator look the same.
 13. "20 ms" is the armed timeout. Detection is 20 ms plus scheduling and timer resolution: 20.3 to 21.2 ms in 30 runs on QEMU (final study).
 14. False trips from host or emulator pauses happen. The final study had one in six 300 s safe runs (none in the 60 short healthy runs). Six runs cannot give a rate.
+15. One early test run (17 Nov) measured a watchdog cut-off at 120 ms, not about 20 ms. It did not repeat, and its cause is not known.
 
 **Start, end and reset**
 
-15. There is no reset and no restart. After any cut-off a person must start a new run.
-16. With no sender at all and every end marker lost, `guardd` waits for ever (output off).
-17. Ending a run always leaves the output off, including a run closed by 1000 ms of silence.
+16. There is no reset and no restart. After any cut-off a person must start a new run.
+17. With no sender at all and every end marker lost, `guardd` waits for ever (output off).
+18. Ending a run always leaves the output off, including a run closed by 1000 ms of silence.
 
 **Meaning of the numbers**
 
-18. 2.0 mm, 20 ms, 50 packets and 5 lost packets are our own assumptions. `GAP_LIMIT` = 5 in particular has no measurement behind it: the one burst of loss measured (up to 49 in a row) came during a host disturbance.
-19. Distance is from the tool tip to the nerve centreline. There is no nerve radius, tool radius or tracking uncertainty in the model.
-20. The cut-off removes handpiece power in the model. It does not stop the hand.
-21. All timings are QEMU emulator timings, not hardware.
+19. 2.0 mm, 20 ms, 50 packets and 5 lost packets are our own assumptions. `GAP_LIMIT` = 5 in particular has no measurement behind it: the one burst of loss measured (up to 49 in a row) came during a host disturbance.
+20. Distance is from the tool tip to the nerve centreline. There is no nerve radius, tool radius or tracking uncertainty in the model.
+21. The cut-off removes handpiece power in the model. It does not stop the hand.
+22. All timings are QEMU emulator timings, not hardware.
+23. Guest timings (`ClockCycles()` in QNX) and host timings (the sender, the live view's round trip) come from different clocks. They are never added to or subtracted from each other, so there is no end-to-end figure from sensor to cut-off.
 
 **Not done yet**
 

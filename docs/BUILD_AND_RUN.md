@@ -6,7 +6,7 @@
 
 Downloads total roughly 6 GB (SDP plus the QEMU image). If you already have SDP 8.0 and the QEMU quick-start image, skip to step 3.
 
-**What we tested:** steps 3 and 4 end to end on our machine (Windows 11 + WSL2 Ubuntu 24.04, KVM), step 5 as it was before the supervisor, the start-up state and the sequence checks were added (`breach`, `safe`, `nan`, `dropout`, `run_isolation.sh`), and the step 1-2 commands as we ran them on that machine. **Not tested:** step 5 as it is now (see the note under step 5), QNX's own `unpack_qemu_image.sh` (we unpacked the same archive parts with `cat ... | tar xz`), and a full install on a clean second machine.
+**What we tested:** steps 3 and 4 end to end on our machine (Windows 11 + WSL2 Ubuntu 24.04, KVM), step 5 in full on the final code (all ten `run.sh` scenarios through `tools/verify.sh`, `run_isolation.sh`, `tools/ab-priority.sh`, `tools/dev-status.sh`; see the note under step 5); and the step 1-2 commands as we ran them on that machine. **Not tested:** QNX's own `unpack_qemu_image.sh` (we unpacked the same archive parts with `cat ... | tar xz`), and a full install on a clean second machine.
 
 ## 0. Host prerequisites
 ```
@@ -70,7 +70,7 @@ tools/verify.sh        # runs all ten run.sh scenarios and prints PASS or FAIL f
 If your SDP is not in `~/qnx/qnx800`, set `QNX_ROOT=/path/to/qnx800` first.
 Each script builds `qnx/guardd.c` and `qnx/guardsup.c` with `qcc`, copies them to the guest, starts `guardsup` as root (needed for the real-time priorities; it starts `guardd`), streams a simulated tool path from `sim/sim.py` at 1 kHz over UDP, and prints the result. Per-packet logs land in `build/latency_*.csv`. What the guest printed is kept in `build/out/<scenario>.err`, `.out` and `.status`.
 
-**Run on QNX 8.0 / QEMU (2026-11-29):** all ten scenarios (`tools/verify.sh`: `10/10 PASS`), `run_isolation.sh` and `tools/ab-priority.sh` (`200..200` with the default channel, `250..250` with the fixed-priority channel), with the current `guardd` and `guardsup`. The expected lines below are measured results.
+**Run on QNX 8.0 / QEMU with the final `guardd.c` (commit `833bc70`):** all ten scenarios (`tools/verify.sh`: `10/10 PASS`, 2026-11-29) and `run_isolation.sh` (both cases cut off at packet 4444, `gfx` exit 139, 2026-11-30). `tools/ab-priority.sh` (`200..200` with the default channel, `250..250` with the fixed-priority channel) ran on 2026-11-29 with the code just before `/dev/nerveguard` was added. The expected lines below are measured results.
 
 ### What a correct `./run.sh breach` looks like
 ```
