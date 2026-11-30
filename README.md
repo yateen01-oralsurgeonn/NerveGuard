@@ -94,20 +94,21 @@ Every number here is our own assumption for a simulation. None is a clinical fig
 | `END_SILENCE_MS` | 1000 ms | After at least one packet, this long with no datagram closes the run and writes the report. |
 | `SUP_PRIO` | 251 | Supervisor priority, one above the safety thread. |
 
-## Results (QEMU, 5000 packets at 1 kHz per run)
+## Results (final build, 2026-11-30)
 
-**These numbers predate the start-up state, the supervisor and the sequence checks.** They will be measured again on the final build.
+Measured on the final `guardd` (commit `833bc70`), 91 runs, 750,000 packets at 1 kHz. QNX guest on QEMU, emulator timings. Full tables and method: [docs/TIMING_STUDY.md](docs/TIMING_STUDY.md).
 
-| scenario | cut-off | decision latency at cut-off | mean | p99 | max |
-|---|---|---|---|---|---|
-| breach | proximity, packet 4444, 2.00 mm | 2.5 us | 2.9 us | 18.7 us | 89 us |
-| safe | none (correct), watchdog 0 expiries | n/a | 3.0 us | 18.6 us | 138 us |
-| nan | bad input, packet 2500 | 1.9 us | 2.9 us | 18.5 us | 96 us |
-| dropout | watchdog, 20.3 ms after packet 2499 | n/a (by design ~20 ms) | 2.9 us | 19.3 us | 174 us |
+| Measurement | Runs | Result |
+|---|---|---|
+| Decision time at the cut-off packet (breach) | 30 baseline + 30 loaded | all 60 cut off at packet 4444; median 2.5 / 2.1 us, **max 8.3 us** |
+| Decision time, all packets | 300,000 packets | p99 19.8 us baseline, 9.8 us loaded; slowest 1.6 ms; **0 over 20 ms** |
+| Fault-detection time (silence before the watchdog cut-off) | 30 dropout | all 30 cut off; min 20.3, median 20.7, **max 21.2 ms** |
+| Watchdog expiries with a healthy sender | 61 | **0** |
+| False stops in a long safe run | 1 x 300 s (300,000 packets) | **0**; no packet lost |
 
-Latency = packet arrival in the guest to decision made. This is **decision time, not response time**: it excludes the sender, the network, the guest network stack and any actuator.
+Decision time = packet arrival in the guest to decision made. This is **decision time, not response time**: it excludes the sender, the network, the guest network stack and any actuator.
 
-**Watchdog:** a 20 ms kernel timeout (`TimerTimeout`) on `MsgReceive`. It is armed while the start-up count is above 0, and on every `MsgReceive` once the output has been enabled. Before the output is enabled, silence only starts the start-up count again. Once enabled, silence (tracker unplugged, sender crashed, network stalled) latches the cut-off. The code is written so that a wake-up that is neither a packet nor a timeout does not push the watchdog back (the silence is measured from the last packet); no scenario produces such a wake-up, so this path has not been exercised on QNX. 20 ms is our own design choice; a false trip from a host stall is possible but safe-sided, and we have not yet measured the false-trip rate over many runs.
+**Watchdog:** a 20 ms kernel timeout (`TimerTimeout`) on `MsgReceive`. It is armed while the start-up count is above 0, and on every `MsgReceive` once the output has been enabled. Before the output is enabled, silence only starts the start-up count again. Once enabled, silence (tracker unplugged, sender crashed, network stalled) latches the cut-off. The code is written so that a wake-up that is neither a packet nor a timeout does not push the watchdog back (the silence is measured from the last packet); no scenario produces such a wake-up, so this path has not been exercised on QNX. 20 ms is our own design choice. A false trip from a host stall is possible but safe-sided. In the final study, 61 healthy runs (one of them 300 s long) had no watchdog expiry; that is too few to give a false-trip rate.
 
 ## Isolation demo (`./run_isolation.sh`)
 
@@ -122,7 +123,7 @@ Both rows were measured before the supervisor and the start-up state were added.
 
 ## Timing study
 
-[docs/TIMING_STUDY.md](docs/TIMING_STUDY.md): about 280,000 packets over 56 runs, with and without the CPU-saturating process. No packet took longer than the 20 ms target (the slowest took 9.9 ms); the cut-off decision never exceeded 12.2 us. Rare 2-10 ms tail events exist, so this is behaviour on an emulator, **not** a hard-real-time guarantee.
+[docs/TIMING_STUDY.md](docs/TIMING_STUDY.md): 750,000 packets over 91 runs on the final build, with and without the CPU-saturating process. No packet took longer than the 20 ms target (the slowest took 1.6 ms); the cut-off decision never exceeded 8.3 us. Rare tail events over 1 ms exist, so this is behaviour on an emulator, **not** a hard-real-time guarantee.
 
 ## Known limits / not built yet
 
@@ -138,7 +139,7 @@ Both rows were measured before the supervisor and the start-up state were added.
 
 6. UDP is not authenticated. A host that can reach the port can end the run, force a cut-off, or replace a silenced sender with false far-away positions that keep the output on. In the demo the port is reachable only through the QEMU forward from host `127.0.0.1`.
 7. There is no check on the age of a sample: host and guest share no clock. A sender that sends old positions under fresh sequence numbers is trusted.
-8. Many small gaps never trip. Losing every second packet halves the real rate and only raises the `gaps` count. UDP loss is real: one timing-study condition received 149,718 of 150,000 packets.
+8. Many small gaps never trip. Losing every second packet halves the real rate and only raises the `gaps` count. UDP loss is real: an earlier timing study (11 Nov) received 149,718 of 150,000 packets. The final study (30 Nov) lost none in 91 runs.
 9. One duplicated or reordered datagram causes a cut-off. That is a false trip in the safe direction.
 10. Sequence numbers do not wrap (49.7 days at 1 kHz).
 11. The io thread and the safety thread share one address space. A memory fault in the code that handles network input could corrupt the safety thread's state.
@@ -146,8 +147,8 @@ Both rows were measured before the supervisor and the start-up state were added.
 **The watchdog**
 
 12. It reports silence as the safety thread sees it. A silent sender, a starved io thread and a paused emulator look the same.
-13. "20 ms" is the armed timeout. Detection is 20 ms plus scheduling and timer resolution (20.3 ms measured once on QEMU, before these changes).
-14. False trips from host or emulator pauses are possible. Their rate over many long runs is not yet measured.
+13. "20 ms" is the armed timeout. Detection is 20 ms plus scheduling and timer resolution: 20.3 to 21.2 ms in 30 runs on QEMU (final study).
+14. False trips from host or emulator pauses are possible. The final study had none in 61 healthy runs, but only one of them was long (300 s), so the rate over many long runs is not known.
 
 **Start, end and reset**
 
@@ -164,5 +165,4 @@ Both rows were measured before the supervisor and the start-up state were added.
 
 **Not done yet**
 
-- The results tables and the timing study predate those changes and predate the watchdog (the watchdog adds one kernel call per packet).
 - Hardware numbers (needs a board); the demo video (< 3 min).
