@@ -42,7 +42,7 @@ Every number comes from a real run on the final `guardd.c` (commit `833bc70`), 2
 |---|---|---|---|---|---|---|
 | 1 | 0:00-0:09 | **Hook** | Live view, full screen. Green POWER ON, spokes turning, tip descending, distance falling. The banner turns red at about 0:05. | This drill is heading for a nerve. A QNX thread has twenty milliseconds to cut its power. But one QNX default made it take two seconds. | **20 ms vs 2 seconds** | F4 (`build/ab225/`, `build/ab-midprio-final.txt`) |
 | 2 | 0:09-0:14 | Hook confirm | Terminal: `uname -sr` printing `QNX 8.0.0`. Label bar: "Simulation only. Synthetic data. QEMU emulator timings." | Everything here runs on real QNX 8.0, on an emulator, with synthetic data. | QNX 8.0 on QEMU | take B |
-| 3 | 0:14-0:28 | **Lock-in** (trust) | **His face**, to camera. Lower third: "Dr. Yatin Shinde, BDS, India". No clinic name, no registration number. | I'm Yatin Shinde, a dentist in India. In wisdom-tooth and implant surgery, a nerve to the lip runs just below the roots. NerveGuard is my simulation of a safety layer for that moment. | | **OPEN: he confirms or rewrites the clinical sentence** |
+| 3 | 0:14-0:28 | **Lock-in** (trust) | **His face**, to camera. Lower third: "Dr. Yatin Shinde, BDS, India". No clinic name, no registration number. | I'm Yatin Shinde, a dentist in India. In wisdom-tooth and implant surgery, a nerve to the lip runs just below the roots. NerveGuard is my simulation of a safety layer for that moment. | | Confirmed by Dr. Yatin (BDS), 2026-11-30 |
 | 4 | 0:28-0:39 | Lock-in (plan) | Architecture card (see "Cards"). | Linux draws the picture. QNX makes the decision, and a supervisor watches the guard. I'll show the cut-off, the failures, and the default that nearly broke it. | Linux draws it. QNX guards it. | README |
 | 5 | 0:39-0:58 | **Loop 1**: the cut-off | Split screen: live view (left), terminal `./run.sh breach` (right). Zoom on the `CUTOFF (proximity): latched at seq=4444, distance=2.00 mm, decision latency=… us` line. | Here the simulated tip walks toward the nerve, a thousand positions a second. A priority-250 safety thread checks the distance on every packet. At two millimetres, packet 4444, it cuts the power, in a few microseconds. The bur stops. The hand doesn't: the guard removes power, it can't stop a hand. | packet 4444 · 2.00 mm | take A; F2b: 60/60 at 4444, max 8.3 us |
 | 6 | 0:58-1:02 | Turn | Same frame, frozen on POWER OFF. | But a demo that works when nothing breaks proves very little. | | |
@@ -133,8 +133,8 @@ Note for take G: the live view shows power OFF within the host's 20 ms rule in *
 | Hard idea said twice | PASS: priority inheritance said plainly, then as the lifeguard |
 | Main loop closed, last line echoes hook | PASS: "Twenty milliseconds, not two seconds" |
 | One CTA, by goal | PASS: end card with the repo only |
-| Every claim sourced | PASS: source column; v2 wording errors fixed (table at top); clinical sentence in shot 3 needs his confirmation |
+| Every claim sourced | PASS: source column; v2 wording errors fixed (table at top); clinical sentence in shot 3 confirmed by him (30 Nov) |
 | House rules | PASS: no registration number, no clinic, no patients, no AI face, own voice, no MusicGen, no "zero false stops" |
 | Under 3:00 | 422 words, about 2:43 + 3 s hold; must be checked after the voice takes |
 
-**Open for him:** the shot-3 wording about the nerve.
+**Open items:** none. Shot-3 wording confirmed 2026-11-30.
