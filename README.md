@@ -28,14 +28,14 @@ QNX features used: a read-only resource manager, `/dev/nerveguard` (`resmgr_atta
 
 **Why the fixed-priority channel matters:** by default a QNX thread receiving a message runs at the *sender's* priority. We measured it: with a default channel the safety thread ran at **200** (the io thread's priority) while handling every packet, not 250. `tools/ab-priority.sh` builds both variants; `guardd` prints the priority it actually ran at.
 
-**What that costs, measured (`tools/ab-midprio.sh`, 2026-11-29).** A load of 4 threads at SCHED_FIFO **225** (between the io thread at 200 and the safety thread at 250) starts about 1 s into a breach run and stops by itself after 2 s. It starves the io thread, so input stops reaching the safety thread, and only the 20 ms watchdog can cut off.
+**What that costs, measured (`tools/ab-midprio.sh`, 2026-11-29 and 2026-11-30).** A load of 4 threads at SCHED_FIFO **225** (between the io thread at 200 and the safety thread at 250) starts about 1 s into a breach run and stops by itself after 2 s. It starves the io thread, so input stops reaching the safety thread, and only the 20 ms watchdog can cut off.
 
-| channel | cut-off | silence when the watchdog fired (2 runs) | safety thread priority |
+| channel | cut-off | silence when the watchdog fired (3 runs) | safety thread priority |
 |---|---|---|---|
-| default (inherits sender priority) | watchdog, after seq 1142 / 1139 | **1,999.5 ms / 1,999.4 ms** | 200..200 |
-| fixed-priority (`_NTO_CHF_FIXED_PRIORITY`) | watchdog, after seq 1140 / 1152 | **20.3 ms / 20.7 ms** | 250..250 |
+| default (inherits sender priority) | watchdog, after seq 1142 / 1139 / 1457 | **1,999.5 ms / 1,999.4 ms / 1,997.1 ms** | 200..200 |
+| fixed-priority (`_NTO_CHF_FIXED_PRIORITY`) | watchdog, after seq 1140 / 1152 / 1130 | **20.3 ms / 20.7 ms / 20.7 ms** | 250..250 |
 
-With the default channel the safety thread was left at the io thread's priority (200) while it waited, so the load at 225 held its watchdog back until the load ended: the cut-off came after 2 seconds instead of 20 ms. With the fixed-priority channel it stayed at 250 and fired on time. QEMU emulator timings; two runs per variant. In these runs the io thread, starved for 2 s, closed the run by silence (`END: no end marker`) as soon as the load ended, so no later packets were handled.
+With the default channel the safety thread was left at the io thread's priority (200) while it waited, so the load at 225 held its watchdog back until the load ended: the cut-off came after 2 seconds instead of 20 ms. With the fixed-priority channel it stayed at 250 and fired on time. QEMU emulator timings; three runs per variant (two on 2026-11-29, the third on the final `guardd.c` `833bc70` on 2026-11-30). In these runs the io thread, starved for 2 s, closed the run by silence (`END: no end marker`) as soon as the load ended, so no later packets were handled.
 
 ## The simulated output
 
