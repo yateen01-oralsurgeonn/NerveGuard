@@ -21,6 +21,7 @@ OUT="$HERE/build/study/$LABEL"; mkdir -p "$OUT" "$HERE/build"
 python3 "$HERE/sim/sim.py" nerve "$HERE/build/nerve.csv" >/dev/null
 qcc -Vgcc_ntox86_64 -Wall -O2 -o "$HERE/build/guardd" "$HERE/qnx/guardd.c" -lm -lsocket
 qcc -Vgcc_ntox86_64 -Wall -O2 -o "$HERE/build/gfx" "$HERE/qnx/gfx.c" -lm
+ssh_g "sudo slay -f guardd 2>/dev/null; sudo slay -f gfx 2>/dev/null; sleep 1; true"   # a running gfx blocks the copy
 scp -P 2222 $OPT "$HERE/build/guardd" "$HERE/build/gfx" "$HERE/build/nerve.csv" $G:/data/home/qnxuser/ >/dev/null
 ssh_g "chmod +x ~/guardd ~/gfx"
 {
