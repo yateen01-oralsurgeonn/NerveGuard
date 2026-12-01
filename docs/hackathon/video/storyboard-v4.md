@@ -3,6 +3,13 @@
 Written 2026-11-30. Replaces v3 (`storyboard-v3.md`, kept). v4 adds the **upper jaw**: the same guard protecting the sinus floor (scenario `sinus`, commit `0716aec`; `guardd.c` unchanged at `833bc70`).
 Simulation only. Synthetic data. Not a medical device. QEMU emulator timings.
 
+## As recorded (1 Dec 2026)
+
+- All takes recorded and checked. Picks: A-breach-2, J, D, B-uname-2, C, I, E-verify-2, F, G; face H-face-3 (cropped).
+- Voice: ElevenLabs clone of Dr. Yatin (disclose "AI voice cloned from the developer" on YouTube). Pauses capped, tempo 1.10.
+- Shot 4's second sentence is cut (the planned fallback). Final cut 2:57.7.
+- Edit adds an original synthesised music bed (no third-party music), highlighter sweeps, push-ins and staged cards (Kallaway edit rules).
+
 ## What changed from v3
 
 | # | v3 | v4 | Why |
@@ -40,7 +47,7 @@ Every number comes from a real run on the final `guardd.c` (commit `833bc70`), 2
 | 1 | 0:00-0:10 | **Hook** | Live view, full screen, lower jaw. Green POWER ON, spokes turning, tip descending, distance falling. The banner turns red at about 0:05. | This drill is heading for a nerve. A QNX thread has twenty milliseconds to cut its power. But one QNX default made it take two seconds. | **20 ms vs 2 seconds** | F4 (`build/ab225/`, `build/ab-midprio-final.txt`) |
 | 2 | 0:10-0:15 | Hook confirm | Terminal: `uname -sr` printing `QNX 8.0.0`. Label bar: "Simulation only. Synthetic data. QEMU emulator timings." | Everything here runs on real QNX 8.0, on an emulator, with synthetic data. | QNX 8.0 on QEMU | take B |
 | 3 | 0:15-0:29 | **Lock-in** (trust) | **His face**, to camera. Lower third: "Dr. Yatin Shinde, BDS, India". No clinic name, no registration number. | I'm Yatin Shinde, a dentist in India. In the lower jaw, a nerve runs just below the roots. In the upper jaw, the sinus sits just above them. NerveGuard is my simulation of a safety layer for both. | | Dr. Yatin, 2026-11-30 |
-| 4 | 0:29-0:40 | Lock-in (plan) | Architecture card (see "Cards"). | Linux draws the picture. QNX makes the decision, and a supervisor watches the guard. I'll show the cut-off, the failures, and the default that nearly broke it. | Linux draws it. QNX guards it. | README |
+| 4 | 0:29-0:40 | Lock-in (plan) | Architecture card (see "Cards"). | Linux draws the picture. QNX makes the decision, and a supervisor watches the guard. ~~I'll show the cut-off, the failures, and the default that nearly broke it.~~ (cut in the edit, 1 Dec: voice ran long) | Linux draws it. QNX guards it. | README |
 | 5 | 0:40-0:57 | **Loop 1a**: lower jaw | Split screen: live view (left, "LOWER JAW"), terminal `./run.sh breach` (right). Zoom on the `CUTOFF (proximity): latched at seq=4444, distance=2.00 mm, decision latency=… us` line. | Lower jaw first. The tip walks toward the nerve, a thousand positions a second. A priority-250 safety thread checks the distance on every packet. At two millimetres, packet 4444, it cuts the power in a few microseconds. It cuts power; it can't stop the hand. | lower jaw · packet 4444 · 2.00 mm | take A; F2b: 60/60 at 4444, max 8.3 us |
 | 6 | 0:57-1:07 | **Loop 1b**: upper jaw (new) | Split screen: live view (left, "UPPER JAW", sinus floor above, tool rising from below), terminal `./run.sh sinus` (right). Zoom on `nerve points 861`, then `CUTOFF (proximity): latched at seq=4445, distance=2.00 mm`. | Upper jaw: the same guard, given the sinus floor instead. The tip rises toward it. At two millimetres, packet 4445, the power goes off. | upper jaw · packet 4445 · 2.00 mm | take J; `sinus` 30/30 at 4445, max 23.2 us (TIMING_STUDY 5) |
 | 7 | 1:07-1:11 | Turn | Same frame, frozen on POWER OFF. | But a demo that works when nothing breaks proves very little. | | |
@@ -88,7 +95,7 @@ Every number comes from a real run on the final `guardd.c` (commit `833bc70`), 2
 |---|---|---|---|---|
 | A | 1, 5, 7 | `./run.sh breach` (record from just before Enter until the run ends) | view open | `A-breach.mp4` |
 | J | 6 | `./run.sh sinus` (new) | view open | `J-sinus.mp4` |
-| B | 2 | `ssh -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i ~/.ssh/qnx_vm qnxuser@127.0.0.1 uname -sr` | closed | `B-uname.mp4` |
+| B | 2 | `ssh qnx uname -sr` (needs `Host qnx` in WSL `~/.ssh/config`: 127.0.0.1 port 2222, user qnxuser, key ~/.ssh/qnx_vm; the long form was too long to copy) | closed | `B-uname.mp4` |
 | C | 8 | `./run_isolation.sh` | closed | `C-isolation.mp4` |
 | D | 9 | `./run.sh kill` | view open | `D-kill.mp4` |
 | I | 10 | `bash tools/dev-status.sh` | closed | `I-devstatus.mp4` |
