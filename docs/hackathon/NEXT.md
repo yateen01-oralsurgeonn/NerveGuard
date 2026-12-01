@@ -1,4 +1,4 @@
-# NerveGuard: status and remaining work (updated 2026-11-30)
+# NerveGuard: status and remaining work (updated 2026-12-01)
 
 Read THIS file first in a new session. Code repo: `Desktop\NerveGuard` (github.com/yateen01-oralsurgeonn/NerveGuard, private until submission). The facts and numbers are in `README.md`, `docs/BUILD_AND_RUN.md` and `docs/TIMING_STUDY.md`; this file only tracks the work. Deadline: 15 Dec 2026 2:00 pm ET (= 00:30 IST 16 Dec); submit by 14 Dec evening. Category: Robotics & Medical.
 
@@ -26,9 +26,10 @@ Dropped on purpose: G1; the Best Codelab/Tutorial bonus (only one bonus per proj
 
 ## Remaining
 
-- [ ] **Video** from storyboard v4: Dr. Yatin records the screen takes, face take and voice lines; Claude makes the cards and the edit. Under 3:00, public on YouTube.
+- [x] **Video** from storyboard v4: built 2026-12-01 (v3, 2:58), uploaded to the Enamel YouTube channel: https://youtu.be/6_NEcdH3Xfc. Title, description, tags, AI-use = Yes set.
+- [ ] **Make the YouTube video PUBLIC before submitting** (it is Private by his choice, 2026-12-01). The rules require public.
 - [x] "Inspiration" section of `DEVPOST.md` written in his voice, at his request (2026-11-30).
-- [ ] Put the YouTube link in README (replace the "demo video" item under "Not done yet") and in `DEVPOST.md`.
+- [x] YouTube link in README and `DEVPOST.md` (2026-12-01).
 - [ ] Make the repo public (his click), then check that the end-card link and the licence in the About box show.
 - [ ] Devpost form: Robotics & Medical, story from `DEVPOST.md`, repo link, YouTube link, built-with tags, image gallery.
 - [ ] Decide: commit `docs/hackathon/ref/` (ChatGPT review) or keep it local.
