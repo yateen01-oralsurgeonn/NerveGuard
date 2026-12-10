@@ -102,7 +102,7 @@ Short version, once QNX and the VM are set up (WSL2 or Ubuntu): `tools/boot-qemu
 
 `./run_isolation.sh`: a CPU-saturating "renderer" crashes mid-run, cut-off must still fire.
 
-**The upper-jaw structure.** The sinus floor is a surface, not a line. `sim.py sinus` writes a synthetic floor (a shallow bowl, 20 mm by 10 mm) as lines 0.5 mm apart, joined into one polyline, so the unchanged `guardd` measures the distance to it. Each run protects one structure: the nerve file or the sinus file.
+**The upper-jaw structure.** The sinus floor is a surface, not a line. `sim/sim.py sinus` writes a synthetic floor (a shallow bowl, 20 mm by 10 mm) as lines 0.5 mm apart, joined into one polyline, so the unchanged `guardd` measures the distance to it. Each run protects one structure: the nerve file or the sinus file.
 
 **Status of this table.** All eleven rows were run on QNX 8.0 on QEMU with the final `guardd.c` (commit `833bc70`): `tools/verify.sh` printed `10/10 PASS` on 2026-11-29 and `11/11 PASS` with `sinus` on 2026-11-30. The final timing study (2026-11-30) ran `breach`, `dropout` and `safe` 96 more times on the same code; see Results. One early test run (17 Nov) measured a watchdog cut-off at 120 ms and one false trip in `safe`. The 120 ms reading did not repeat: every later watchdog cut-off we measured, including the 30 dropout runs of the final study, fired 20 to 25 ms after the last packet, and its cause is not known.
 

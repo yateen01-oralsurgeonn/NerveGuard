@@ -6,7 +6,7 @@
 
 Downloads total roughly 6 GB (SDP plus the QEMU image). If you already have SDP 8.0 and the QEMU quick-start image, skip to step 3.
 
-**What we tested:** steps 3 and 4 end to end on our machine (Windows 11 + WSL2 Ubuntu 24.04, KVM), step 5 in full on the final code (all eleven `run.sh` scenarios through `tools/verify.sh`, `run_isolation.sh`, `tools/ab-priority.sh`, `tools/dev-status.sh`; see the note under step 5); and the step 1-2 commands as we ran them on that machine. **Not tested:** QNX's own `unpack_qemu_image.sh` (we unpacked the same archive parts with `cat ... | tar xz`), and a full install on a clean second machine.
+**What we tested:** steps 3 and 4 end to end on our machine (Windows 11 + WSL2 Ubuntu 24.04, KVM), step 5 in full on the final code (all eleven `run.sh` scenarios at commit `833bc70`, then all twelve after the heartbeat through `tools/verify.sh`, `run_isolation.sh`, `tools/ab-priority.sh`, `tools/dev-status.sh`; see the note under step 5); and the step 1-2 commands as we ran them on that machine. **Not tested:** QNX's own `unpack_qemu_image.sh` (we unpacked the same archive parts with `cat ... | tar xz`), and a full install on a clean second machine.
 
 ## 0. Host prerequisites
 ```
