@@ -21,7 +21,7 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 EXP="$HERE/docs/hackathon/expected"
 OUT="${OUT_DIR:-$HERE/build/out}"
 LOG="$HERE/build/verify"
-ALL="breach safe nan dropout gap frozen idle badnerve noend kill sinus"
+ALL="breach safe nan dropout gap frozen idle badnerve noend kill hang sinus"
 
 CHECK_ONLY=0
 LIST=""

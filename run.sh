@@ -1,6 +1,7 @@
 #!/bin/bash
 # Build guardd + guardsup for QNX 8.0 (x86_64), copy to the QEMU guest, run a scenario, fetch the log.
-# Usage: ./run.sh [breach|safe|nan|dropout|gap|frozen|idle|badnerve|noend|kill|sinus]
+# Usage: ./run.sh [breach|safe|nan|dropout|gap|frozen|idle|badnerve|noend|kill|hang|sinus]
+#   hang  = guardd is frozen (SIGSTOP) in mid-run; the supervisor must notice
 #   sinus = upper jaw: guardd is given the synthetic sinus floor (sinus.csv) instead of the nerve.
 # Run as the normal user (the QNX licence is per-user), inside WSL.
 # Needs: QNX SDP at ~/qnx/qnx800, VM up with SSH on :2222 (key ~/.ssh/qnx_vm) and UDP 5005 forwarded.
@@ -9,8 +10,8 @@
 set -e
 MODE=${1:-breach}
 case "$MODE" in
-    breach|safe|nan|dropout|gap|frozen|idle|badnerve|noend|kill|sinus) ;;
-    *) echo "usage: ./run.sh [breach|safe|nan|dropout|gap|frozen|idle|badnerve|noend|kill|sinus]" >&2; exit 64 ;;
+    breach|safe|nan|dropout|gap|frozen|idle|badnerve|noend|kill|hang|sinus) ;;
+    *) echo "usage: ./run.sh [breach|safe|nan|dropout|gap|frozen|idle|badnerve|noend|kill|hang|sinus]" >&2; exit 64 ;;
 esac
 HERE="$(cd "$(dirname "$0")" && pwd)"
 KEY=$HOME/.ssh/qnx_vm
@@ -50,6 +51,13 @@ case "$MODE" in
         python3 "$HERE/sim/sim.py" stream 127.0.0.1 5005 safe --hz 1000 --seconds 0.2 --no-end
         sleep 1.5                        # guardd closes the run by itself after 1000 ms of silence
         ;;
+    hang)                                # safe path; guardd is frozen (SIGSTOP) about 2.5 s in
+        python3 "$HERE/sim/sim.py" stream 127.0.0.1 5005 safe --hz 1000 --seconds 5 &
+        SIM=$!
+        sleep 2.5
+        ssh_g 'pid=$(sed -n "s/^guardsup: started guardd pid=\([0-9][0-9]*\).*/\1/p" ~/run.err); echo "run.sh: SIGSTOP to guardd pid=$pid"; [ -n "$pid" ] && sudo kill -STOP $pid' || true
+        wait $SIM || true
+        ;;
     kill)                                # safe path; guardd gets SIGKILL about 2.5 s in
         python3 "$HERE/sim/sim.py" stream 127.0.0.1 5005 safe --hz 1000 --seconds 5 &
         SIM=$!
@@ -69,7 +77,7 @@ ssh_g "cat ~/run.status 2>/dev/null || echo running" > "$OUT/$MODE.status"
 echo "---- stderr (live lines) ----";  cat "$OUT/$MODE.err"
 echo "---- result ----";               cat "$OUT/$MODE.out"
 echo "---- guardsup exit status: $(cat "$OUT/$MODE.status") ----"
-case "$MODE" in badnerve|kill) exit 0 ;; esac    # guardd wrote no report: there is no latency log to fetch
+case "$MODE" in badnerve|kill|hang) exit 0 ;; esac    # guardd wrote no report: there is no latency log to fetch
 rm -f "$HERE/build/latency_$MODE.csv"
 if ssh_g "test -f ~/latency.csv"; then
     scp -P 2222 $OPT $G:/data/home/qnxuser/latency.csv "$HERE/build/latency_$MODE.csv"

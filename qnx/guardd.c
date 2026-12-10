@@ -39,6 +39,8 @@
 #include <sys/iofunc.h>
 #include <sys/dispatch.h>
 #include <sys/resmgr.h>
+#include <signal.h>
+#include "heartbeat.h"
 
 #define THRESHOLD_MM   2.0f
 #define PORT           5005
@@ -120,6 +122,7 @@ static unsigned malformed = 0;              /* datagrams of the wrong size (io t
 static int      end_by_silence = 0;         /* 1: the run was closed by silence, not by the end marker */
 static int      sock = -1;                  /* UDP socket, bound in main before the threads start */
 static int      coid = -1;                  /* io thread's connection to the safety thread's channel */
+static int      sup_coid = -1;              /* connection to guardsup; -1: run without a supervisor, no heartbeat */
 
 /* A check failed before the threads were started: print one line and exit.
  * The exit code tells the caller why (2 nerve file, 3 UDP, 4 real-time setup). */
@@ -269,6 +272,10 @@ static void *safety_thread(void *arg)
         }
         resume = 0;
         int rcvid = MsgReceive(chid, &m, sizeof m, &info);
+        /* Heartbeat tick: answer it from THIS thread, so a stuck safety thread stops the beat.
+         * The tick then falls through as an ordinary non-packet wake-up. */
+        if (rcvid == 0 && ((const struct _pulse *)(const void *)&m)->code == HB_TICK)
+            MsgSendPulse(sup_coid, -1, HB_BEAT, 0);
         int expired = (rcvid == -1 && errno == ETIMEDOUT);
         if (!expired && rcvid <= 0) {
             /* Neither a packet nor a timeout (a signal, a pulse). Such wake-ups must not push
@@ -295,6 +302,7 @@ static void *safety_thread(void *arg)
             static const char ended[] = "guardd: STATE ENDED output=OFF\n";
             enable = 0;
             pub_ended = 1;
+            if (sup_coid != -1) MsgSendPulse(sup_coid, -1, HB_END, 0);   /* writing the report is not a hang */
             r.tripped = cutoff_latched; r.state = (uint8_t)state; r.reason = cutoff_code; r.dist = 0;
             MsgReply(rcvid, 0, &r, sizeof r);
             say(ended, (int)sizeof ended - 1, sizeof ended);
@@ -557,6 +565,20 @@ int main(int argc, char **argv)
     pthread_mutex_lock(&start_gate);     /* no packet is handled before the STARTUP line is out */
     start_rt(&ts, safety_thread, SAFETY_PRIO, "safety");
     start_rt(&ti, io_thread, IO_PRIO, "io");
+
+    /* Heartbeat to the supervisor, only when guardsup started us. The scripts that run guardd
+     * alone (timing study, priority A/B) get no extra pulses, so what they measure is unchanged. */
+    const char *sup = getenv(HB_ENV);
+    if (sup) {
+        sup_coid = ConnectAttach(0, getppid(), atoi(sup), _NTO_SIDE_CHANNEL, 0);
+        if (sup_coid == -1) refuse(4, "cannot connect to the supervisor (%s)", strerror(errno));
+        struct sigevent ev;
+        timer_t tick;
+        struct itimerspec its = { .it_value = { 0, HB_PERIOD_MS * 1000000L }, .it_interval = { 0, HB_PERIOD_MS * 1000000L } };
+        SIGEV_PULSE_INIT(&ev, coid, SAFETY_PRIO, HB_TICK, 0);
+        if (timer_create(CLOCK_MONOTONIC, &ev, &tick) == -1 || timer_settime(tick, 0, &its, NULL) == -1)
+            refuse(4, "cannot start the heartbeat timer (%s)", strerror(errno));
+    }
     fprintf(stderr, "guardd: listening on UDP %d, nerve points %d, threshold %.1f mm\n", PORT, n_nerve, THRESHOLD_MM);
     fprintf(stderr, "guardd: STATE STARTUP output=OFF\n");
     pthread_mutex_unlock(&start_gate);
