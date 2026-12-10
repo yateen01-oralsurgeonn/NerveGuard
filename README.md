@@ -7,6 +7,23 @@ A real-time **proximity safety monitor** on **QNX 8.0**: when a (simulated) hand
 
 **Demo video (2:58):** https://youtu.be/6_NEcdH3Xfc
 
+![Simulated lower jaw: power ON as the drill tip approaches the nerve, then power OFF](docs/img/power-on-off.png)
+
+![Linux draws it, QNX guards it: the host sends positions, guardd decides on QNX 8.0](docs/img/architecture.png)
+
+## Where to look
+
+| What to check | In the video | In the repository |
+|---|---|---|
+| Cut-off near the nerve (lower jaw) | 0:35 | `./run.sh breach`, `qnx/guardd.c` |
+| The same guard on the sinus floor (upper jaw) | 1:00 | `./run.sh sinus` |
+| A crashing neighbour does not stop the guard | 1:12 | `./run_isolation.sh`, `qnx/gfx.c` |
+| The guard is killed: output stays OFF | 1:30 | `qnx/guardsup.c` (`posix_spawn`, `waitpid`) |
+| Read-only status device `/dev/nerveguard` | 1:40 | `qnx/guardd.c` (`resmgr_attach`) |
+| All 11 scenarios checked | 1:50 | `tools/verify.sh`, `docs/hackathon/expected/` |
+| Fixed-priority channel and why it matters | 1:55 | `qnx/guardd.c` (`_NTO_CHF_FIXED_PRIORITY`), `tools/ab-priority.sh` |
+| Message passing and input watchdog | 0:25 (diagram) | `qnx/guardd.c` (`MsgSend`, `MsgReceive`, `TimerTimeout`) |
+
 ## Architecture
 
 ```
@@ -177,3 +194,7 @@ Run on the final build (`guardd.c` `833bc70`, under `guardsup`), 2026-11-30. QNX
 **Not done yet**
 
 - Hardware numbers (needs a board).
+
+## AI use
+
+Claude Code helped write the code, tests and documents. ChatGPT did a review pass and Gemini was used for early brainstorming. The video narration is an AI clone of the developer's own voice (ElevenLabs). The safety decision in `guardd` uses no AI model.
