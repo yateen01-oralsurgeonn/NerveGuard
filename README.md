@@ -19,8 +19,10 @@ A real-time **proximity safety monitor** on **QNX 8.0**: when a (simulated) hand
 | The same guard on the sinus floor (upper jaw) | 1:00 | `./run.sh sinus` |
 | A crashing neighbour does not stop the guard | 1:12 | `./run_isolation.sh`, `qnx/gfx.c` |
 | The guard is killed: output stays OFF | 1:30 | `qnx/guardsup.c` (`posix_spawn`, `waitpid`) |
+| The guard hangs: output goes OFF | added after the video | `./run.sh hang`, `qnx/heartbeat.h`, `qnx/guardsup.c` |
+| Local AI explains a finished run | added after the video | `tools/explain.py` |
 | Read-only status device `/dev/nerveguard` | 1:40 | `qnx/guardd.c` (`resmgr_attach`) |
-| All 11 scenarios checked | 1:50 | `tools/verify.sh`, `docs/hackathon/expected/` |
+| All scenarios checked (11 in the video, 12 now) | 1:50 | `tools/verify.sh`, `docs/hackathon/expected/` |
 | Fixed-priority channel and why it matters | 1:55 | `qnx/guardd.c` (`_NTO_CHF_FIXED_PRIORITY`), `tools/ab-priority.sh` |
 | Message passing and input watchdog | 0:25 (diagram) | `qnx/guardd.c` (`MsgSend`, `MsgReceive`, `TimerTimeout`) |
 
@@ -61,7 +63,7 @@ With the default channel the safety thread was left at the io thread's priority 
 There is no real output pin. The output is two values and the lines printed when they change:
 
 - `enable`, a flag inside `guardd`. Only the safety thread writes it. It is set to ON in one place and never again in the life of the process.
-- `permit`, held by the supervisor `guardsup`. It is ON while the `guardd` process is alive.
+- `permit`, held by the supervisor `guardsup`. It is ON while the `guardd` process is alive and its heartbeat arrives.
 
 The output is ON only when both are ON.
 
@@ -71,6 +73,7 @@ The output is ON only when both are ON.
 | ENABLED | **ON** | Any fault below latches the cut-off. |
 | CUTOFF | OFF, latched | Only by the end of the process. There is no reset. |
 | guardd gone | OFF | `guardsup` prints the final line and exits. Nothing restarts `guardd`. |
+| guardd hung | OFF | No heartbeat from the safety thread for 50 ms: `guardsup` prints the cut-off line and kills `guardd`. |
 
 `guardd` refuses to start (one `REFUSED:` line, exit status 2, 3 or 4) if the nerve file is not valid, a real-time priority is refused, or the channel or UDP port cannot be set up. Each state change writes one live line to stderr (`guardd: STATE ...`), so the line exists even if the process is killed later.
 
@@ -94,6 +97,7 @@ Short version, once QNX and the VM are set up (WSL2 or Ubuntu): `tools/boot-qemu
 | `badnerve` | nothing; the nerve file is the single line `1.0,2.0,nan` | `REFUSED: invalid nerve file` and `SUPERVISOR: guardd refused to start (status 2)` |
 | `noend` | 200 packets of the safe path, then stops with no end marker | `END: no end marker; run closed after 1000 ms of silence` |
 | `kill` | safe path; `guardd` gets SIGKILL about 2.5 s in | `CUTOFF (guardd exited): guardd killed by signal 9; output OFF` |
+| `hang` | safe path; `guardd` is frozen (`SIGSTOP`) about 2.5 s in | `CUTOFF (guardd hung): no heartbeat for 50 ms; output OFF`, then `SUPERVISOR: hung guardd was killed; output OFF` |
 | `sinus` | **upper jaw**: `guardd` is given the sinus floor (`sinus.csv`); the tip rises toward it from 10 mm below and ends 1.0 mm from it | `CUTOFF (proximity): latched at seq=4445, distance=2.00 mm` |
 
 `./run_isolation.sh`: a CPU-saturating "renderer" crashes mid-run, cut-off must still fire.
@@ -101,6 +105,8 @@ Short version, once QNX and the VM are set up (WSL2 or Ubuntu): `tools/boot-qemu
 **The upper-jaw structure.** The sinus floor is a surface, not a line. `sim.py sinus` writes a synthetic floor (a shallow bowl, 20 mm by 10 mm) as lines 0.5 mm apart, joined into one polyline, so the unchanged `guardd` measures the distance to it. Each run protects one structure: the nerve file or the sinus file.
 
 **Status of this table.** All eleven rows were run on QNX 8.0 on QEMU with the final `guardd.c` (commit `833bc70`): `tools/verify.sh` printed `10/10 PASS` on 2026-11-29 and `11/11 PASS` with `sinus` on 2026-11-30. The final timing study (2026-11-30) ran `breach`, `dropout` and `safe` 96 more times on the same code; see Results. One early test run (17 Nov) measured a watchdog cut-off at 120 ms and one false trip in `safe`. The 120 ms reading did not repeat: every later watchdog cut-off we measured, including the 30 dropout runs of the final study, fired 20 to 25 ms after the last packet, and its cause is not known.
+
+The heartbeat was added on 10 Dec 2026. After it, `tools/verify.sh` printed `12/12 PASS` (the eleven rows and `hang`) and `run_isolation.sh` cut off at packet 4444 in both cases. The timing study was not repeated: it starts `guardd` without the supervisor, so no heartbeat runs in it.
 
 ## Constants
 
@@ -156,7 +162,7 @@ Run on the final build (`guardd.c` `833bc70`, under `guardsup`), 2026-11-30. QNX
 
 1. `guardsup` runs on the same computer, the same kernel, the same clock and the same power as `guardd`. It is **not an independent hardware circuit**. A kernel fault, a frozen VM or a paused QEMU stops both at once, and nothing is printed. Real equipment would need a separate hardware path; this project does not have one and does not claim one.
 2. There is no physical output. `enable` and `permit` are a flag and a process state, and "output OFF" is a printed line. "The supervisor owns the output" describes the model, not a wire.
-3. A **hung** `guardd` is not detected inside QNX. If the safety thread stops running while ENABLED but the process stays alive, `enable` stays ON and `guardsup` sees a live child. There is no heartbeat. (The optional host live view turns its POWER display OFF when fresh statuses stop, but that is a display on the host, not part of the guard.)
+3. Hang detection is partial. The safety thread sends a QNX pulse every 10 ms and `guardsup` cuts the output after 50 ms of silence (`./run.sh hang` freezes the whole process). A hang of the io thread alone is covered by the input watchdog, not by the heartbeat. Both values are our own assumptions, and both processes still run on one computer.
 4. Nobody watches `guardsup`. If it is killed, `guardd` runs on unsupervised and no line says so.
 5. The time from `guardd` dying to the supervisor line is not measured.
 
@@ -198,3 +204,11 @@ Run on the final build (`guardd.c` `833bc70`, under `guardsup`), 2026-11-30. QNX
 ## AI use
 
 Claude Code helped write the code, tests and documents. ChatGPT did a review pass and Gemini was used for early brainstorming. The video narration is an AI clone of the developer's own voice (ElevenLabs). The safety decision in `guardd` uses no AI model.
+
+### Case explainer (local AI, outside the safety path)
+
+After a run, `python tools/explain.py breach` shows the guard's own lines and then a short plain-English explanation from a model running on the same computer (Ollama, `gemma4:e2b`). QNX decides; the model only explains afterwards, and the protection is the same with it switched off.
+
+- If the model's text contains a number that is not in the guard's lines, the text is not shown. This check covers numbers only, so the words can still be wrong: read them against the lines above them.
+- The "What to check" sentence is fixed text, not written by the model.
+- Without Ollama, or with `--no-ai`, you get the guard's lines and the fixed sentence.

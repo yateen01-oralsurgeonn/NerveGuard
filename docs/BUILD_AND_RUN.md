@@ -64,14 +64,17 @@ The quick-start image has a default `qnxuser` account with passwordless `sudo`; 
 ./run.sh badnerve      # invalid nerve file: guardd must refuse to start
 ./run.sh noend         # stream stops with no end marker: guardd must close the run by itself
 ./run.sh kill          # guardd gets SIGKILL mid-run: the supervisor must report the output OFF
+./run.sh hang          # guardd is frozen mid-run: the supervisor must notice the missing heartbeat
 ./run.sh sinus         # upper jaw: guardd gets the sinus floor; the tip rises toward it: cut-off expected
 ./run_isolation.sh     # CPU-saturating "graphics" process crashes mid-run; the cut-off must still fire
-tools/verify.sh        # runs all eleven run.sh scenarios and prints PASS or FAIL for each (about 3.5 minutes)
+tools/verify.sh        # runs all twelve run.sh scenarios and prints PASS or FAIL for each (about 3.5 minutes)
 ```
 If your SDP is not in `~/qnx/qnx800`, set `QNX_ROOT=/path/to/qnx800` first.
 Each script builds `qnx/guardd.c` and `qnx/guardsup.c` with `qcc`, copies them to the guest, starts `guardsup` as root (needed for the real-time priorities; it starts `guardd`), streams a simulated tool path from `sim/sim.py` at 1 kHz over UDP, and prints the result. Per-packet logs land in `build/latency_*.csv`. What the guest printed is kept in `build/out/<scenario>.err`, `.out` and `.status`.
 
 **Run on QNX 8.0 / QEMU with the final `guardd.c` (commit `833bc70`):** all scenarios (`tools/verify.sh`: `10/10 PASS` on 2026-11-29; `11/11 PASS` with `sinus` on 2026-11-30) and `run_isolation.sh` (both cases cut off at packet 4444, `gfx` exit 139, 2026-11-30). `tools/ab-priority.sh` (`200..200` with the default channel, `250..250` with the fixed-priority channel) ran on 2026-11-29 with the code just before `/dev/nerveguard` was added. The expected lines below are measured results.
+
+After the heartbeat was added (10 Dec 2026): `tools/verify.sh` printed `12/12 PASS` and `run_isolation.sh` cut off at packet 4444 in both cases.
 
 ### What a correct `./run.sh breach` looks like
 ```
@@ -111,6 +114,7 @@ Other scenarios, the line each must print:
 | `badnerve` | `REFUSED: invalid nerve file` and `SUPERVISOR: guardd refused to start (status 2); output OFF`; exit status 2 |
 | `noend` | `END: no end marker; run closed after 1000 ms of silence` (and `CUTOFF (watchdog)`, which is correct: silence is silence) |
 | `kill` | `CUTOFF (guardd exited): guardd killed by signal 9; output OFF`; exit status 137; no `packets=` line, because `guardd` never wrote its report |
+| `hang` | `CUTOFF (guardd hung): no heartbeat for 50 ms; output OFF`; then `SUPERVISOR: hung guardd was killed; output OFF`; exit status 137 |
 | `sinus` | `CUTOFF (proximity): latched at seq=4445, distance=2.00 mm` (upper jaw: `guardd` was given `sinus.csv`; start-up line `nerve points 861`). The live view draws the sinus floor, with the tool coming from below. |
 
 The complete expected output of every scenario is in `docs/hackathon/expected/`. `tools/verify.sh` compares against it exactly, after replacing the measured values with `N`: the pid, the latency figures, a watchdog expiry count above 0, and the measured silence when it is 20.0 to 24.9 ms (a watchdog that fired later is a FAIL). One lost UDP packet shows as `gaps=1` and a FAIL for that scenario: run it again before reading anything into it.
