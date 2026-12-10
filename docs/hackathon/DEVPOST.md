@@ -1,7 +1,6 @@
 # NerveGuard: Devpost submission text
 
 Written 2026-11-30 from README.md, docs/BUILD_AND_RUN.md, docs/TIMING_STUDY.md and storyboard v4; "Inspiration" in Dr. Yatin's voice, at his request.
-**Before pasting:** make the YouTube video public; make the repo public.
 
 ---
 
@@ -13,8 +12,8 @@ Written 2026-11-30 from README.md, docs/BUILD_AND_RUN.md, docs/TIMING_STUDY.md a
 | Tagline (short) | A QNX safety guard that cuts a simulated dental drill's power near a nerve or the sinus, and the one channel flag that decides 20 ms or 2 s. |
 | Category | Robotics & Medical |
 | Bonus | Best Use of QNX-specific Technologies |
-| Repository | https://github.com/yateen01-oralsurgeonn/NerveGuard (public at submission) |
-| Video | https://youtu.be/6_NEcdH3Xfc (2:58; private until submission, must be public before submitting) |
+| Repository | https://github.com/yateen01-oralsurgeonn/NerveGuard |
+| Video | https://youtu.be/6_NEcdH3Xfc (2:58) |
 | Licence | MIT |
 | Built with | qnx, qnx-sdp-8.0, qemu, c, python, message-passing, resource-manager, sched-fifo, real-time, wsl2 |
 | Target | QNX SDP 8.0 on QEMU (x86_64, KVM), toolchain `qcc -Vgcc_ntox86_64` |
