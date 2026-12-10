@@ -36,11 +36,12 @@ NerveGuard is a simulation. A Linux host streams a synthetic drill-tip position 
 
 - **Two structures, one guard.** Lower jaw: a synthetic nerve canal. Upper jaw: a synthetic sinus floor. The same unchanged `guardd` protects either one; it is given the structure as a shape.
 - **Fail-safe by design.** The output starts OFF and comes ON only after 50 valid packets in sequence. It latches OFF on: proximity, a non-finite reading, 20 ms of silence (watchdog), 5 packets lost in a row, or a repeated sequence number.
-- **A supervisor.** `guardsup` (priority 251) starts `guardd` and holds the output OFF the moment `guardd` dies for any reason.
+- **A supervisor.** `guardsup` (priority 251) starts `guardd` and holds the output OFF the moment `guardd` dies for any reason. If `guardd` hangs, its heartbeat stops and the supervisor cuts the output after 50 ms and kills it.
+- **A case explainer (local AI, outside the safety path).** After a run, a model on the same computer (Ollama, `gemma4:e2b`) puts the events into easier words. Code writes the facts from the guard's log first; the model only rewords them, and its text is hidden if it adds a number or misstates the power. QNX decides; the AI never does.
 - **Isolation.** A stand-in renderer runs on the same QNX system, eats every CPU and then crashes with a segmentation fault; in our runs the cut-off still came at the same packet.
 - **A read-only status device.** Any program can `cat /dev/nerveguard`; nothing can write it back on.
 - **A live view** in the browser: the structure, the 2 mm region, the tip and POWER ON / OFF.
-- **11 scenarios, checked automatically** by `tools/verify.sh` against exact expected outputs: `11/11 PASS` on QNX.
+- **12 scenarios, checked automatically** by `tools/verify.sh` against exact expected outputs: `12/12 PASS` on QNX (the video shows 11; the hang scenario and the explainer were added after it).
 
 Simulation only: synthetic geometry, no patient data, not a medical device, no clinical claims.
 
@@ -56,6 +57,7 @@ QNX-specific parts, all in `qnx/guardd.c` and `qnx/guardsup.c`:
 - **`ClockCycles()` + `SYSPAGE`**: cycle-level decision timing inside the guest.
 - **Resource manager** (`resmgr_attach`, `iofunc`, `dispatch_*`): the read-only `/dev/nerveguard`, served on its own channel and thread at ordinary priority.
 - **`posix_spawn` + `waitpid`** in `guardsup`, the supervisor at priority 251.
+- **QNX pulses as a heartbeat**: a `timer_create` pulse reaches the safety thread every 10 ms; the safety thread answers with `MsgSendPulse` to `guardsup`, which waits with `MsgReceivePulse` and `TimerTimeout`. See `qnx/heartbeat.h`.
 
 ## Challenges we ran into
 
@@ -67,7 +69,7 @@ QNX-specific parts, all in `qnx/guardd.c` and `qnx/guardsup.c`:
 
 ## Accomplishments that we're proud of
 
-All figures: QNX guest on QEMU, emulator timings, decision time inside the guest (not response time). The final study ran on the final `guardd.c` (commit `833bc70`).
+All figures: QNX guest on QEMU, emulator timings, decision time inside the guest (not response time). The timing study ran on `guardd.c` at commit `833bc70`, before the heartbeat was added.
 
 - **Decision time at the cut-off packet: max 8.3 µs** over 60 breach runs (30 with every CPU saturated by a lower-priority process). No packet in 300,000 took more than 20 ms.
 - **Watchdog: 30 of 30** dropout runs cut off, 20.3 to 21.2 ms after the last packet.
@@ -84,7 +86,7 @@ All figures: QNX guest on QEMU, emulator timings, decision time inside the guest
 ## What's next for NerveGuard
 
 - One `guardd` that loads several named structures, each with its own shape and margin, and reports which one tripped.
-- A heartbeat so a hung (not dead) `guardd` is also caught, and a supervisor that is itself watched.
+- A supervisor that is itself watched.
 - Real hardware: a QNX board, a measured worst case, and an independent hardware interlock on the power line.
 - Authenticated, time-stamped input from a real tracker, with tracking uncertainty in the distance.
 

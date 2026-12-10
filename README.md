@@ -207,8 +207,8 @@ Claude Code helped write the code, tests and documents. ChatGPT did a review pas
 
 ### Case explainer (local AI, outside the safety path)
 
-After a run, `python tools/explain.py breach` shows the guard's own lines and then a short plain-English explanation from a model running on the same computer (Ollama, `gemma4:e2b`). QNX decides; the model only explains afterwards, and the protection is the same with it switched off.
+After a run, `python tools/explain.py breach` shows the guard's own lines, the same events as plain facts written by code, and then those facts in easier words from a model running on the same computer (Ollama, `gemma4:e2b`). QNX decides; the model only explains afterwards, and the protection is the same with it switched off.
 
-- If the model's text contains a number that is not in the guard's lines, the text is not shown. This check covers numbers only, so the words can still be wrong: read them against the lines above them.
+- The model does not read the raw log, only the plain facts. Its text is hidden if it has a number that is not in the facts, or one of a list of wrong statements about the power. The checks cannot catch every wrong wording, so the facts stay on screen above it.
 - The "What to check" sentence is fixed text, not written by the model.
-- Without Ollama, or with `--no-ai`, you get the guard's lines and the fixed sentence.
+- Without Ollama, or with `--no-ai`, you get the guard's lines, the facts and the fixed sentence.
