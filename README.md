@@ -5,7 +5,7 @@ A real-time **proximity safety monitor** on **QNX 8.0**: when a (simulated) hand
 > **Simulation only.** Synthetic geometry, no patient data, not a medical device, no clinical claims.
 > Timings are measured **inside a QNX 8.0 guest on QEMU**, so they are **emulator timings, not hardware timings.**
 
-**Demo video (2:58):** https://youtu.be/6_NEcdH3Xfc
+**Demo video (2:58):** https://youtu.be/sYQCblMhMnw
 
 ![Simulated lower jaw: power ON as the drill tip approaches the nerve, then power OFF](docs/img/power-on-off.png)
 

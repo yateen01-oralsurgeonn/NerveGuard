@@ -13,7 +13,7 @@ Written 2026-11-30 from README.md, docs/BUILD_AND_RUN.md, docs/TIMING_STUDY.md a
 | Category | Robotics & Medical |
 | Bonus | Best Use of QNX-specific Technologies |
 | Repository | https://github.com/yateen01-oralsurgeonn/NerveGuard |
-| Video | https://youtu.be/6_NEcdH3Xfc (2:58) |
+| Video | https://youtu.be/sYQCblMhMnw (2:58) |
 | Licence | MIT |
 | Built with | qnx, qnx-sdp-8.0, qemu, c, python, message-passing, resource-manager, sched-fifo, real-time, wsl2 |
 | Target | QNX SDP 8.0 on QEMU (x86_64, KVM), toolchain `qcc -Vgcc_ntox86_64` |
