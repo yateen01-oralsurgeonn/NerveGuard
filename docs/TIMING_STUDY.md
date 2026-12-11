@@ -63,7 +63,7 @@ QNX guest on QEMU, emulator timings.
 **The false stop in soak run 2, about 65 s into the run.**
 
 - No packet was lost before the cut-off. The first lost packet is 65,382, 160 packets after it. Packet 65,222 reached the guest late, and the watchdog fired after 21.6 ms of silence. So the watchdog did what it is built to do: silence over 20 ms latches the cut-off, whatever the cause.
-- A disturbance of about 1.3 s followed, after the cut-off: 892 packets lost in 73 gaps (up to 49 in a row), the slowest decisions of the whole study (14.3 ms, 12.0 ms, 11.8 ms, 9.3 ms; still under 20 ms), and a host round trip of 733 ms. The sender's own largest gap between sends was 16.3 ms, against 2.7 to 7.0 ms in the other runs, so the host was disturbed too.
+- A disturbance of about 1.3 s followed, after the cut-off: 892 packets lost in 73 gaps (up to 49 in a row), the slowest decisions of the whole study (14.3 ms, 12.0 ms, 11.8 ms, 9.3 ms; still under 20 ms). The sender's own largest gap between sends was 16.3 ms, against 2.7 to 7.0 ms in the other runs, so the host was disturbed too.
 - The cause is not isolated. The Windows host was short of memory at the time (1.4 GB free just after this run, 2.7 to 3.3 GB after the later runs). A host stall that holds up the emulator is the likely cause, but no measurement proves it.
 - This is a false trip in the safe direction. The output went OFF and stayed OFF. A rate of false stops cannot be taken from 6 runs.
 
@@ -100,7 +100,7 @@ Same `guardd.c` (`833bc70`); `guardd` is given `sinus.csv` (the synthetic sinus 
 | largest gap between sends (host) | 2.3 ms | 19.2 ms |
 
 - **Decision time is about twice the nerve's** (median 4.9 us against 2.1 to 2.5 us), because the shape has about four times as many segments. It is still microseconds.
-- **The false stop in run 21 of the second batch.** `guardd` cut off at packet 3703 after 29.3 ms of silence. No packet was lost: packet 3704 reached the guest late. The whole run was slow: mean decision 19.7 us (4.9 us normally), host round trip median 0.59 ms (0.22 ms normally). The live view server and a browser page redrawing it 50 times a second were running on the same laptop. In the first batch, with both closed, there was no false stop. Extra host load makes false trips more likely; 30 runs cannot give a rate.
+- **The false stop in run 21 of the second batch.** `guardd` cut off at packet 3703 after 29.3 ms of silence. No packet was lost: packet 3704 reached the guest late. The whole run was slow: mean decision 19.7 us (4.9 us normally). The live view server and a browser page redrawing it 50 times a second were running on the same laptop. In the first batch, with both closed, there was no false stop. Extra host load makes false trips more likely; 30 runs cannot give a rate.
 - The cut-off is at 4445, not 4444 as for the nerve, because the sinus path starts from a different height and the float rounding falls one packet later. It is the same in every run.
 
 ## What this does and does not show

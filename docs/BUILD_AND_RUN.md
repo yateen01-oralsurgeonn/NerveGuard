@@ -118,7 +118,7 @@ Other scenarios, the line each must print:
 | `sinus` | `CUTOFF (proximity): latched at seq=4445, distance=2.00 mm` (upper jaw: `guardd` was given `sinus.csv`; start-up line `nerve points 861`). The live view draws the sinus floor, with the tool coming from below. |
 
 The complete expected output of every scenario is in `docs/hackathon/expected/`. `tools/verify.sh` compares against it exactly, after replacing the measured values with `N`: the pid, the latency figures, a watchdog expiry count above 0, and the measured silence when it is 20.0 to 24.9 ms (a watchdog that fired later is a FAIL). One lost UDP packet shows as `gaps=1` and a FAIL for that scenario: run it again before reading anything into it.
-The `safety thread priority while handling packets` line is the check that the safety thread really runs at 250 while working. With QNX's default channel it would show `200..200`: the receiving thread inherits the sending I/O thread's priority. `tools/ab-priority.sh` builds both variants and shows the difference.
+The `safety thread priority while handling packets` line is the check that the safety thread really runs at 250 while working. In our first design, with a default channel, it showed `200..200`: the receiving thread inherits the sending I/O thread's priority. `tools/ab-priority.sh` builds both variants and shows the difference.
 The cut-off packet (**4444**) is deterministic because the synthetic path is. The microsecond figures vary run to run on QEMU. If you see `REFUSED: cannot set ... priority`, `guardd` is not running as root in the guest; it exits with status 4 instead of running at a wrong priority.
 `./run_isolation.sh` prints two cases; in the second the `gfx` process exits with status 139 (SIGSEGV) and the cut-off still latches at packet 4444.
 
@@ -140,10 +140,10 @@ In a second WSL terminal: `python3 sim/view.py`, then open `http://localhost:876
 
 Each run also prints three host lines (run on QNX 8.0 / QEMU, 2026-11-29):
 ```
-status: 5000 received for 5000 sent; round trip (host clock, QEMU user networking): median 0.28 ms, max 3.81 ms
+status: 5000 received for 5000 sent; ...
 power: ON at seq=50, OFF at seq=4444 (proximity)
 ```
-`kill` gives `power: ON at seq=50, OFF at seq=<n> (no fresh status)`. `dropout` also gives `no fresh status`: the host notices the silence before the guard's watchdog status can arrive; the guard state line still shows `CUTOFF (watchdog)`. The round trip measures QEMU user networking and Python, not the guard; it is never compared with guest timings.
+`kill` gives `power: ON at seq=50, OFF at seq=<n> (no fresh status)`. `dropout` also gives `no fresh status`: the host notices the silence before the guard's watchdog status can arrive; the guard state line still shows `CUTOFF (watchdog)`.
 
 ## 6. Where to look in the code
 - `qnx/guardd.c`: the QNX part. I/O thread (SCHED_FIFO 200) receives UDP and `MsgSend`s to the safety thread (SCHED_FIFO 250), which keeps the simulated output off until 50 valid in-sequence packets have arrived, then computes distance-to-nerve and latches the simulated cut-off. `ClockCycles()` timing.
