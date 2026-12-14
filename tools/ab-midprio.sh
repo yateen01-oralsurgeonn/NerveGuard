@@ -1,7 +1,7 @@
 #!/bin/bash
 # F4: mid-priority load A/B. A load at SCHED_FIFO 225 (4 threads, all 4 guest CPUs, stops by itself
 # after 2 s) starts about 1 s into a breach run. It starves the io thread (200) but not the safety
-# thread (250). Run once with QNX's default channel (FIXED_PRIO=0) and once with the fixed-priority
+# thread (250). Run once with our first-design default channel (FIXED_PRIO=0) and once with the fixed-priority
 # channel (FIXED_PRIO=1). Question: does the watchdog still cut off about 20 ms after input stops?
 # Output: build/ab225/fp0.out, fp1.out (guest report + load line + host lines).
 # Same prerequisites as run.sh. Simulation only; QEMU emulator timings.
